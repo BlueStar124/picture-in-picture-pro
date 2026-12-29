@@ -34,7 +34,13 @@ const CLIP = `
     r.start(); await new Promise((z) => setTimeout(z, 1200));
     await new Promise((z) => { r.onstop = z; r.stop(); });
     clearInterval(timer);
-    return URL.createObjectURL(new Blob(parts, { type: "video/webm" }));
+    // Trình duyệt vừa mở có thể chưa quay được khung hình nào -> quay lại
+    const blob = new Blob(parts, { type: "video/webm" });
+    const test = document.createElement("video"); test.muted = true; test.src = URL.createObjectURL(blob);
+    const ok = await new Promise((z) => {
+      test.onloadeddata = () => z(true); test.onerror = () => z(false); setTimeout(() => z(false), 1500);
+    });
+    return ok ? test.src : clip(w, h, pillar);
   }`;
 const html = (body) => `<!doctype html><meta charset="utf-8"><style>body{margin:0}</style>${body}`;
 

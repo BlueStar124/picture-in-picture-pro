@@ -149,7 +149,8 @@ async function runTest(browser, test) {
 }
 
 (async () => {
-  const all = require(live ? "./live" : "./cases")({ check, sleep });
+  const files = live ? ["./live"] : ["./cases", "./cases-more"];
+  const all = files.flatMap((f) => require(f)({ check, sleep }));
   const selected = all.filter((x) => !filter || x.name.toLowerCase().includes(filter.toLowerCase()));
   const queue = Array.from({ length: option("repeat", 1) }, () => selected).flat();
   const total = queue.length;

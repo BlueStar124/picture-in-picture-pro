@@ -33,7 +33,7 @@ module.exports = ({ check, sleep }) => {
     { name: "Video trong iframe dùng PiP gốc", run: async (t) => {
       await t.open("https://host.test/");
       const frame = t.page.frames().find((f) => f.url().includes("wide.test"));
-      await t.until("video trong iframe", () => frame.evaluate(() => !!window.ready));
+      await t.until("video trong iframe", () => frame.evaluate(() => !!window.ready), 20000);
       await sleep(300);
       await t.altP();
       await t.until("PiP gốc", () => frame.evaluate(() => !!document.pictureInPictureElement));

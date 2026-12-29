@@ -16,6 +16,7 @@ npx playwright-core install chromium
 |---|---|
 | `npm test` | Toàn bộ test trên trang giả lập, không cần mạng |
 | `node run.js youtube` | Chỉ các test có chữ "youtube" trong tên |
+| `node run.js --repeat=3` | Chạy lặp lại để tìm lỗi chập chờn |
 | `npm run live` | Kiểm tra nhanh trên TikTok và YouTube thật |
 
 Cửa sổ trình duyệt sẽ tự bật lên: **đừng chạm vào** cho tới khi chạy xong, lăn hay bấm chuột vào đó sẽ làm sai kết quả.
