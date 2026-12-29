@@ -79,6 +79,16 @@ module.exports = ({ check, sleep }) => {
       await sleep(1500);
       check(await t.pip("!v.muted && v.playbackRate === 1"), "Kẹt tắt tiếng hoặc 16x");
     } },
+    { name: "YouTube: bấm về trang chủ thì PiP vẫn chạy", run: async (t) => {
+      await t.open(YT);
+      await t.openPip();
+      await t.page.locator("#logo").click();
+      await t.until("về trang chủ", () => t.run(`location.pathname === "/"`));
+      await sleep(300);
+      const time = await t.pip("v.currentTime");
+      await sleep(800);
+      check(await t.pip(`!v.paused && v.currentTime > ${time}`), "Video bị dừng");
+    } },
     { name: "Nhớ tốc độ qua video khác và khi trang kéo về 1x", run: async (t) => {
       await t.open(YT);
       await t.openPip();

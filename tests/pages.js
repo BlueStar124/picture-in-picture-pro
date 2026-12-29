@@ -44,6 +44,19 @@ const single = (w, h, pillar) =>
 
 const youtube = html(`<div class="html5-video-player" id="p">
   <video id="v" loop src="${wav(60)}" style="width:640px;height:360px;display:block"></video></div>
+  <a id="logo" href="/" style="display:block;width:100px;height:30px">Trang chủ</a>
+  <script>
+    // Rời trang xem thì YouTube gỡ video, trừ khi đang ở trình phát thu nhỏ (phím "i")
+    let mini = false;
+    document.addEventListener("keydown", (e) => {
+      if (e.keyCode === 73) { mini = true; history.pushState(0, "", "/feed/history"); }
+    });
+    logo.addEventListener("click", (e) => {
+      e.preventDefault(); history.pushState(0, "", "/");
+      const el = window.video; if (!mini) { el.removeAttribute("src"); el.load(); }
+    });
+    window.video = v;
+  </script>
   <script>v.play().then(() => (window.ready = 1))</script>`);
 
 // Bảng tin kiểu Facebook: mỗi video một thẻ, trang tự tắt tiếng lại và phát lại từ đầu

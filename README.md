@@ -17,6 +17,7 @@ Extension Chrome (Manifest V3) kết hợp **Picture-in-Picture nâng cao (Docum
 - **Tự sang video kế**: Hết video trên TikTok, Reels, Shorts thì cửa sổ PiP tự chuyển video tiếp theo (tắt được trong Tuỳ chọn).
 - **Giữ âm thanh qua các video**: Bật/tắt tiếng hoặc chỉnh âm lượng một lần, các video sau trong cửa sổ PiP giữ nguyên.
 - **Lướt ngay trong cửa sổ nổi**: Trên trang dạng lướt như TikTok, Facebook, lăn chuột trong cửa sổ PiP để chuyển video; hoặc dùng nút ⏮ ⏭, phím `Page Up` / `Page Down`.
+- **Về trang chủ YouTube không bị dừng**: Đang mở cửa sổ PiP mà bấm sang trang chủ, kênh hay tìm kiếm thì video vẫn chạy.
 - **Phụ đề YouTube** hiện ngay trong cửa sổ PiP, kèm nút video tiếp theo.
 - **Cài đặt**: Chuột phải vào icon PiP Pro → **Tuỳ chọn (Options)**.
 - **Skip quảng cáo YouTube ngay cả khi đang PiP**:

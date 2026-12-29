@@ -85,7 +85,10 @@
 
   function isYouTubeAdPlaying() {
     if (!isYouTube) return false;
-    const player = document.querySelector(".html5-video-player");
+    // Trang chủ còn có trình phát xem trước, nên ưu tiên đúng trình phát của video đang PiP
+    const player =
+      restoredVideoInfo?.parent?.closest?.(".html5-video-player") ||
+      document.querySelector(".html5-video-player");
     return !!(
       player &&
       (player.classList.contains("ad-showing") ||
@@ -1510,7 +1513,70 @@
   );
 
   // =========================================================================
-  // 7. THÔNG BÁO TRÊN TRANG
+  // 7. YOUTUBE: GIỮ PIP CHẠY KHI RỜI TRANG XEM
+  // =========================================================================
+  // Rời /watch thì YouTube gỡ hẳn video, trừ khi đang ở trình phát thu nhỏ. Nên khi người dùng bấm
+  // sang trang khác (trang chủ, kênh, tìm kiếm...) thì bật trình phát thu nhỏ trước (phím "i").
+  let leavingWatch = false;
+
+  async function leaveWatchPage(event, go) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (leavingWatch) return;
+    leavingWatch = true;
+    try {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "i", code: "KeyI", keyCode: 73, which: 73, bubbles: true, cancelable: true, composed: true
+        })
+      );
+      for (let i = 0; i < 20 && location.pathname === "/watch"; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      go();
+    } finally {
+      leavingWatch = false;
+    }
+  }
+
+  if (isYouTube && window === window.top) {
+    const shouldKeep = (e) =>
+      e.isTrusted && isDocPiPOpen() && !!restoredVideoInfo && location.pathname === "/watch";
+    const SEARCH_BUTTON = "#search-icon-legacy, .ytSearchboxComponentSearchButton";
+
+    document.addEventListener(
+      "click",
+      (e) => {
+        if (!shouldKeep(e) || e.button || e.ctrlKey || e.shiftKey || e.metaKey || e.altKey) return;
+        const search = e.target.closest?.(SEARCH_BUTTON);
+        if (search) {
+          leaveWatchPage(e, () => search.click());
+          return;
+        }
+        const link = e.target.closest?.("a[href]");
+        if (!link || (link.target && link.target !== "_self")) return;
+        const url = new URL(link.href, location.href);
+        if (url.origin !== location.origin || url.pathname === "/watch") return;
+        leaveWatchPage(e, () => {
+          if (location.pathname + location.search !== url.pathname + url.search) link.click();
+        });
+      },
+      true
+    );
+    document.addEventListener(
+      "keydown",
+      (e) => {
+        if (e.key !== "Enter" || e.isComposing || !shouldKeep(e)) return;
+        if (!e.target.matches?.('input[name="search_query"]') || !e.target.value.trim()) return;
+        const button = document.querySelector(SEARCH_BUTTON);
+        if (button) leaveWatchPage(e, () => button.click());
+      },
+      true
+    );
+  }
+
+  // =========================================================================
+  // 8. THÔNG BÁO TRÊN TRANG
   // =========================================================================
   let toastHost = null;
   let toastTimer = null;
