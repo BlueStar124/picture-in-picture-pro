@@ -645,6 +645,32 @@
   };
   const svgIcon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 
+  // Vị trí đang xem của từng video trên trang dạng lướt, để lỡ lướt đi rồi quay lại thì xem tiếp.
+  // Tra theo thẻ video hoặc địa chỉ (/reel/...), và phải khớp thời lượng vì trang hay dùng lại thẻ.
+  const REMEMBER_POSITION = FEED_HOST || FIXED_RATIO > 0;
+  const positionByElement = new WeakMap();
+  const positionByPath = new Map();
+
+  function savePosition(video) {
+    const { currentTime: time, duration } = video;
+    if (!Number.isFinite(duration)) return;
+    // Gần hết thì coi như đã xem xong, lần sau phát từ đầu
+    const entry = { time: time > duration - 3 ? 0 : time, duration };
+    positionByElement.set(video, entry);
+    if (/\d{6,}/.test(location.pathname)) {
+      positionByPath.delete(location.pathname);
+      positionByPath.set(location.pathname, entry);
+      if (positionByPath.size > 50) positionByPath.delete(positionByPath.keys().next().value);
+    }
+  }
+
+  function getSavedPosition(video) {
+    const entry = [positionByElement.get(video), positionByPath.get(location.pathname)].find(
+      (e) => e && Math.abs(e.duration - video.duration) < 0.1
+    );
+    return entry && entry.time > 3 ? entry.time : 0;
+  }
+
   async function openDocumentPiP(video) {
     // Mở đúng tỉ lệ khung hình (kể cả video dọc) để không bị viền đen
     const ratio = FIXED_RATIO ? FIXED_RATIO : video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
@@ -1013,6 +1039,7 @@
       const current = video;
       lastTime = 0; // Người dùng tự tua về đầu, không phải video lặp lại
       video.currentTime = target;
+      resumeUntil = 0; // Người dùng đã tự chọn vị trí
       rateRetries = 0;
       clearTimeout(seekCheck);
       const check = (tries) => {
@@ -1024,6 +1051,32 @@
       };
       check(4);
     };
+    // Vừa đổi video: trong 2 giây đầu tìm vị trí đã xem dở (trang có thể đổi địa chỉ hoặc kéo video
+    // về đầu hơi trễ), và chưa ghi đè vị trí cũ
+    let resumeUntil = 0;
+    const resumePosition = () => {
+      if (!REMEMBER_POSITION) return;
+      resumeUntil = Date.now() + 2000;
+      const current = video;
+      for (const delay of [0, 300, 800, 1500]) {
+        setTimeout(() => {
+          if (activePipWindow !== pipWin || video !== current || Date.now() > resumeUntil) return;
+          const saved = getSavedPosition(video);
+          if (saved && video.currentTime < Math.min(saved - 1, 3)) seekTo(saved);
+        }, delay);
+      }
+    };
+    if (REMEMBER_POSITION) {
+      stage.addEventListener("timeupdate", () => {
+        if (Date.now() > resumeUntil && !video.seeking) savePosition(video);
+      }, true);
+      // Trang tự kéo video đang xem về đầu (không phải do hết video hay người dùng bấm) -> trả lại
+      stage.addEventListener("seeking", () => {
+        const before = lastTime;
+        if (video.currentTime > 1 || before < 3 || before > video.duration - 1.5) return;
+        if (Date.now() - lastPageInput > 1500) seekTo(before);
+      }, true);
+    }
     const skipBy = (seconds) => seekTo(video.currentTime + seconds);
 
     // Facebook đặt tốc độ về 0 trong lúc tải đoạn mới, nhưng đôi khi không trả lại khi video
@@ -1168,6 +1221,7 @@
       alignPlaceholder(rect);
       guardSound();
       ensurePlaying();
+      resumePosition();
       applySavedRate(next);
       registerMediaSession(next);
       doc.title = document.title || "PiP Pro";
@@ -1237,6 +1291,7 @@
       guardSound();
       rateRetries = 0;
       forcedResumes = 0;
+      resumePosition();
       // TikTok ở tab nền thay nội dung vào chính thẻ video cũ nhưng không phát
       if (Date.now() < navigatingUntil) {
         keepPlayingUntil = Date.now() + 2500;

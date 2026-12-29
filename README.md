@@ -13,6 +13,7 @@ Extension Chrome (Manifest V3) kết hợp **Picture-in-Picture nâng cao (Docum
 - **Nhớ tốc độ phát**: Tốc độ chọn trong cửa sổ PiP được dùng lại cho các video sau mở trong PiP.
 - **Đi theo video mới**: Lướt sang video khác trên trang dạng TikTok / Facebook thì cửa sổ PiP tự đổi theo.
 - **Thông báo ở chỗ trống**: Chỗ video trên trang gốc hiện "Đang phát ở cửa sổ nổi", bấm vào để đưa video về.
+- **Xem tiếp chỗ đang dở**: Lỡ lướt sang video khác trên Facebook, TikTok rồi quay lại thì không phải xem lại từ đầu.
 - **Tự sang video kế**: Hết video trên TikTok, Reels, Shorts thì cửa sổ PiP tự chuyển video tiếp theo (tắt được trong Tuỳ chọn).
 - **Giữ âm thanh qua các video**: Bật/tắt tiếng hoặc chỉnh âm lượng một lần, các video sau trong cửa sổ PiP giữ nguyên.
 - **Lướt ngay trong cửa sổ nổi**: Trên trang dạng lướt như TikTok, Facebook, lăn chuột trong cửa sổ PiP để chuyển video; hoặc dùng nút ⏮ ⏭, phím `Page Up` / `Page Down`.
