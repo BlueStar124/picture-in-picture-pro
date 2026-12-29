@@ -1,0 +1,11 @@
+{
+  "name": "pip-pro-tests",
+  "private": true,
+  "scripts": {
+    "test": "node run.js",
+    "live": "node run.js --live"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.50.0"
+  }
+}

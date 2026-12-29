@@ -722,9 +722,20 @@
       }
       .stage:hover .controls, .controls.visible { opacity: 1; }
       .seek-row { display: flex; align-items: center; gap: 8px; }
-      .seek {
-        flex: 1; accent-color: #3b82f6; cursor: pointer; height: 4px;
+      /* Thanh trượt mảnh: đường 2px, vùng bấm vẫn cao 16px. --p là phần đã chạy */
+      input[type="range"] {
+        appearance: none; height: 16px; background: transparent; cursor: pointer;
       }
+      input[type="range"]::-webkit-slider-runnable-track {
+        height: 2px; border-radius: 1px;
+        background: linear-gradient(to right, #fff var(--p, 0%), rgba(255,255,255,0.3) var(--p, 0%));
+      }
+      input[type="range"]::-webkit-slider-thumb {
+        appearance: none; width: 10px; height: 10px; margin-top: -4px;
+        border-radius: 50%; background: #fff; transition: transform 0.15s;
+      }
+      input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.25); }
+      .seek { flex: 1; min-width: 0; }
       .time { color: #e2e8f0; font-size: 11px; font-variant-numeric: tabular-nums; min-width: 72px; text-align: right; }
       .btn-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
       .left, .right { display: flex; align-items: center; gap: 2px; }
@@ -756,7 +767,7 @@
       }
       .skip-ad-btn.show { display: block; }
       .skip-ad-btn:hover { background: #dc2626; }
-      .vol { width: 64px; accent-color: #3b82f6; cursor: pointer; }
+      .vol { width: 56px; margin-left: 2px; }
       .caption {
         position: absolute; left: 5%; right: 5%; bottom: 12px;
         text-align: center; white-space: pre-line; pointer-events: none;
@@ -854,15 +865,19 @@
       rateSel.value = String(rate);
     };
 
+    const paintSlider = (el) => el.style.setProperty("--p", `${(100 * el.value) / el.max}%`);
+
     const syncUI = () => {
       syncRate();
       setIcon(playBtn, video.paused ? "play" : "pause");
       setIcon(muteBtn, video.muted || video.volume === 0 ? "muted" : "volume");
       volEl.value = video.muted ? 0 : video.volume;
+      paintSlider(volEl);
       // Thanh tua đang ẩn thì khỏi vẽ lại
       if (!scrubbing && stage.matches(":hover") && Number.isFinite(video.duration) && video.duration > 0) {
         seekEl.max = video.duration;
         seekEl.value = video.currentTime;
+        paintSlider(seekEl);
         timeEl.textContent = `${formatTime(video.currentTime)} / ${formatTime(video.duration)}`;
       }
       if (isYouTube) {
@@ -1112,6 +1127,7 @@
     let scrubbing = false;
     seekEl.addEventListener("input", () => {
       scrubbing = true;
+      paintSlider(seekEl);
       timeEl.textContent = `${formatTime(parseFloat(seekEl.value))} / ${formatTime(video.duration)}`;
     });
     seekEl.addEventListener("change", () => {
