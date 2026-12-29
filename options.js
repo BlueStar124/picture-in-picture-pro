@@ -1,0 +1,32 @@
+const DEFAULT_SETTINGS = {
+  pipMode: "document", // "document" | "native"
+  autoPip: true,
+  autoSkipAds: true,
+  fastForwardAds: true
+};
+
+const pipModeEl = document.getElementById("pipMode");
+const autoPipEl = document.getElementById("autoPip");
+const autoSkipAdsEl = document.getElementById("autoSkipAds");
+const fastForwardAdsEl = document.getElementById("fastForwardAds");
+
+chrome.storage.sync.get(DEFAULT_SETTINGS, (settings) => {
+  pipModeEl.value = settings.pipMode;
+  autoPipEl.checked = settings.autoPip;
+  autoSkipAdsEl.checked = settings.autoSkipAds;
+  fastForwardAdsEl.checked = settings.fastForwardAds;
+});
+
+function saveSettings() {
+  chrome.storage.sync.set({
+    pipMode: pipModeEl.value,
+    autoPip: autoPipEl.checked,
+    autoSkipAds: autoSkipAdsEl.checked,
+    fastForwardAds: fastForwardAdsEl.checked
+  });
+}
+
+pipModeEl.addEventListener("change", saveSettings);
+autoPipEl.addEventListener("change", saveSettings);
+autoSkipAdsEl.addEventListener("change", saveSettings);
+fastForwardAdsEl.addEventListener("change", saveSettings);
