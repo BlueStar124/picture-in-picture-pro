@@ -6,12 +6,14 @@
     pipMode: "document",
     autoPip: true,
     autoSkipAds: true,
-    fastForwardAds: true
+    fastForwardAds: true,
+    autoCrop: true,
+    playbackRate: 1 // Tốc độ người dùng chọn lần cuối trong cửa sổ PiP
   };
 
   let settings = { ...DEFAULT_SETTINGS };
   let activePipWindow = null;
-  let restoredVideoInfo = null; // { video, parent, nextSibling, originalStyle }
+  let restoredVideoInfo = null; // { video, parent, nextSibling, originalStyle, placeholder, area }
   let autoOpened = false; // PiP được mở tự động do chuyển tab
 
   // Load & sync settings
@@ -61,7 +63,9 @@
 
       const aRect = a.getBoundingClientRect();
       const bRect = b.getBoundingClientRect();
-      return bRect.width * bRect.height - aRect.width * aRect.height;
+      const areaDiff = bRect.width * bRect.height - aRect.width * aRect.height;
+      // Trang dạng lướt: các video bằng nhau -> lấy video đang nằm trên màn hình
+      return areaDiff || isMostlyVisible(b) - isMostlyVisible(a);
     });
 
     return videos[0];
@@ -104,6 +108,7 @@
       video.playbackRate = adState.prevRate || 1;
     } catch (_) {}
     adState.inAd = false;
+    if (video === restoredVideoInfo?.video) applySavedRate(video);
   }
 
   function trySkipYouTubeAd(manual = false) {
@@ -213,11 +218,74 @@
     } catch (_) {}
   }
 
-  function restoreVideoFromDocPiP() {
-    if (!restoredVideoInfo) return;
-    const { video, parent, nextSibling, originalStyle } = restoredVideoInfo;
-    video.setAttribute("style", originalStyle);
-    if (parent) {
+  // Áp dụng tốc độ đã nhớ. Chỉ đổi khi video đang ở 1x, để không đè lên tốc độ chọn trên trang.
+  function applySavedRate(video) {
+    if (adState.inAd || isYouTubeAdPlaying()) return; // restoreAfterAd() sẽ gọi lại
+    if (settings.playbackRate === 1 || video.playbackRate !== 1) return;
+    if (video.duration === Infinity) return; // Phát trực tiếp
+    video.playbackRate = settings.playbackRate;
+  }
+
+  function saveRate(rate) {
+    settings.playbackRate = rate;
+    try {
+      chrome.storage.sync.set({ playbackRate: rate }).catch(() => {});
+    } catch (_) {}
+  }
+
+  // Ô thông báo thế chỗ video trên trang gốc, giữ đúng kích thước để trang không bị xô lệch
+  function createPlaceholder(video) {
+    const css = getComputedStyle(video);
+    const width = video.offsetWidth;
+    const height = video.offsetHeight;
+    const floating = css.position === "absolute" || css.position === "fixed";
+
+    const host = document.createElement("div");
+    host.style.cssText =
+      `all: initial; box-sizing: border-box; width: ${width}px; height: ${height}px; max-width: 100%;` +
+      (floating
+        ? `position: ${css.position}; left: ${video.offsetLeft}px; top: ${video.offsetTop}px; z-index: 1;`
+        : `position: relative; display: ${css.display === "inline" ? "inline-block" : "block"}; margin: ${css.margin};`);
+
+    // Dùng Shadow DOM để CSS của trang không ảnh hưởng
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Đang phát ở cửa sổ nổi\nBấm để đưa về đây";
+    button.style.cssText =
+      "width: 100%; height: 100%; padding: 8px; border: 0; cursor: pointer; white-space: pre-line; overflow: hidden;" +
+      "background: #0f172a; color: #f8fafc; text-align: center;" +
+      'font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;';
+    host.attachShadow({ mode: "open" }).appendChild(button);
+    host.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closePiP();
+    });
+    return host;
+  }
+
+  // Ghi nhớ vị trí gốc và đặt ô thông báo vào đó. Phải gọi TRƯỚC khi chuyển video đi.
+  function rememberVideo(video) {
+    const placeholder = createPlaceholder(video);
+    restoredVideoInfo = {
+      video,
+      parent: video.parentNode,
+      nextSibling: video.nextSibling,
+      originalStyle: video.getAttribute("style"),
+      placeholder,
+      area: video.offsetWidth * video.offsetHeight
+    };
+    video.after(placeholder);
+  }
+
+  // Trả video về vị trí gốc trên trang
+  function returnVideo() {
+    const { video, parent, nextSibling, originalStyle, placeholder } = restoredVideoInfo;
+    if (originalStyle === null) video.removeAttribute("style");
+    else video.setAttribute("style", originalStyle);
+    if (placeholder.parentNode) {
+      placeholder.replaceWith(video);
+    } else if (parent) {
       if (nextSibling && nextSibling.parentNode === parent) {
         parent.insertBefore(video, nextSibling);
       } else {
@@ -225,9 +293,207 @@
       }
     }
     restoredVideoInfo = null;
+  }
+
+  function restoreVideoFromDocPiP() {
+    if (!restoredVideoInfo) return;
+    returnVideo();
+    followCandidate = null;
     activePipWindow = null;
     autoOpened = false;
     notifyPipState(false);
+  }
+
+  // Trang dạng lướt (TikTok, Facebook...): mỗi video một thẻ riêng. Khi người dùng lướt sang
+  // video khác thì cửa sổ PiP đi theo.
+  let followCandidate = null; // Video vừa bắt đầu phát trên trang trong lúc đang mở PiP
+
+  function isMostlyVisible(el) {
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return false;
+    const w = Math.min(r.right, innerWidth) - Math.max(r.left, 0);
+    const h = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
+    return w > 0 && h > 0 && w * h >= 0.5 * Math.min(r.width * r.height, innerWidth * innerHeight);
+  }
+
+  function shouldFollow(next) {
+    const { video, placeholder, area } = restoredVideoInfo;
+    if (next === video || next.paused || next.ended || !next.isConnected) return false;
+    // Bỏ qua video xem trước / quảng cáo nhỏ hơn hẳn video đang xem
+    if (next.offsetWidth * next.offsetHeight < 0.5 * area) return false;
+    // Chỉ đi theo khi người dùng đã lướt khỏi chỗ của video cũ
+    return isMostlyVisible(next) && !(placeholder.isConnected && isMostlyVisible(placeholder));
+  }
+
+  // Tìm viền đen nằm sẵn trong hình (ví dụ video 4:3 đăng lên khung 16:9) để cắt bỏ.
+  // Trả về object có sample(video) -> { x, y }: tỉ lệ cắt ở mỗi bên trái/phải và trên/dưới.
+  function createBarDetector() {
+    const W = 192;
+    const BLACK = 24; // Độ sáng tối đa vẫn coi là đen (video nén hiếm khi đen tuyệt đối)
+    const WINDOW = 6; // Số mẫu liên tiếp phải đồng ý trước khi cắt
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const NONE = { x: 0, y: 0 };
+    let history = [];
+    let crop = NONE;
+    let locked = false;
+
+    // Đếm số hàng/cột đen liên tiếp từ mép; edge = phần sáng của hàng ngay bên trong mép đó
+    const measure = (count, litAt) => {
+      let bar = 0;
+      while (bar < count / 2 && litAt(bar) === 0) bar++;
+      return { bar, edge: Math.max(litAt(bar), litAt(Math.min(count - 1, bar + 2))) };
+    };
+
+    return {
+      reset() {
+        history = [];
+        crop = NONE;
+        locked = false;
+      },
+      sample(video) {
+        if (locked || video.paused || video.readyState < 2 || !video.videoWidth) return crop;
+        const H = Math.max(2, Math.round((W * video.videoHeight) / video.videoWidth));
+        if (canvas.width !== W || canvas.height !== H) Object.assign(canvas, { width: W, height: H });
+        let px;
+        try {
+          ctx.drawImage(video, 0, 0, W, H);
+          px = ctx.getImageData(0, 0, W, H).data;
+        } catch (_) {
+          locked = true; // Trang không cho đọc hình (khác nguồn)
+          return crop;
+        }
+        const lit = (x, y) => {
+          const i = (y * W + x) * 4;
+          return Math.max(px[i], px[i + 1], px[i + 2]) > BLACK ? 1 : 0;
+        };
+        const col = (x) => {
+          let n = 0;
+          for (let y = 0; y < H; y++) n += lit(x, y);
+          return n / H;
+        };
+        const row = (y) => {
+          let n = 0;
+          for (let x = 0; x < W; x++) n += lit(x, y);
+          return n / W;
+        };
+        const sides = {
+          x: [measure(W, col), measure(W, (i) => col(W - 1 - i)), W],
+          y: [measure(H, row), measure(H, (i) => row(H - 1 - i)), H]
+        };
+        if (sides.x[0].bar >= W / 2 || sides.y[0].bar >= H / 2) return crop; // Khung hình đen hoàn toàn
+
+        const result = {};
+        for (const axis of ["x", "y"]) {
+          const [a, b, size] = sides[axis];
+          const bar = Math.min(a.bar, b.bar);
+          result[axis] = {
+            bar,
+            size,
+            // Viền thật: hai bên đều nhau và mép hình rõ ràng (không phải cảnh tối hay chữ giữa nền đen)
+            clear: Math.abs(a.bar - b.bar) <= 2 && Math.max(a.edge, b.edge) > 0.4
+          };
+        }
+
+        // Có hình/chữ xuất hiện trong phần đã cắt (ví dụ phụ đề) -> bỏ cắt hẳn cho video này,
+        // tránh khung nhảy qua lại
+        for (const axis of ["x", "y"]) {
+          if (crop[axis] && result[axis].bar < crop[axis] * result[axis].size - 3) {
+            crop = NONE;
+            locked = true;
+            return crop;
+          }
+        }
+
+        history.push(result);
+        if (history.length > WINDOW) history.shift();
+        if (history.length === WINDOW) {
+          const next = { ...crop };
+          for (const axis of ["x", "y"]) {
+            const all = history.map((h) => h[axis]);
+            const bar = Math.min(...all.map((h) => h.bar));
+            const agree = all.filter((h) => h.clear && h.bar - bar <= 1).length;
+            const size = all[0].size;
+            // Cắt lấn thêm 1 điểm mẫu để không sót vệt đen ở mép
+            if (!crop[axis] && bar / size > 0.02 && agree >= WINDOW / 2) next[axis] = (bar + 1) / size;
+          }
+          if (next.x !== crop.x || next.y !== crop.y) crop = next;
+        }
+        return crop;
+      }
+    };
+  }
+
+  // Giữ cửa sổ PiP luôn đúng tỉ lệ video. Trang web không được tự đổi cỡ cửa sổ PiP nếu người
+  // dùng chưa bấm vào, nhưng extension thì được (chrome.windows.update), nên nhờ background.
+  function createWindowFitter(pipWin, getRatio) {
+    const read = () => ({
+      left: pipWin.screenX,
+      top: pipWin.screenY,
+      width: pipWin.outerWidth,
+      height: pipWin.outerHeight,
+      innerWidth: pipWin.innerWidth,
+      innerHeight: pipWin.innerHeight
+    });
+    let last = null; // Kích thước sau lần chỉnh gần nhất
+    let lastRequest = "";
+    let timer = null;
+
+    const fit = () => {
+      const now = read();
+      const ratio = getRatio();
+      if (!ratio || !now.innerWidth || !now.innerHeight) return;
+      if (Math.abs(now.innerWidth - now.innerHeight * ratio) <= 2 * Math.max(1, ratio)) {
+        last = now;
+        return;
+      }
+
+      const dw = last ? Math.abs(now.innerWidth - last.innerWidth) / last.innerWidth : 0;
+      const dh = last ? Math.abs(now.innerHeight - last.innerHeight) / last.innerHeight : 0;
+      const dragged = dw > 0.01 || dh > 0.01;
+      let width;
+      if (!dragged) width = Math.sqrt(now.innerWidth * now.innerHeight * ratio); // Giữ diện tích
+      else if (dw >= dh) width = now.innerWidth; // Người dùng kéo ngang
+      else width = now.innerHeight * ratio; // Người dùng kéo dọc
+
+      const { availWidth, availHeight, availLeft = 0, availTop = 0 } = pipWin.screen;
+      width = Math.max(width, 240, 135 * ratio);
+      width = Math.min(width, availWidth * 0.75, availHeight * 0.75 * ratio);
+      const outerW = Math.round(width + now.width - now.innerWidth);
+      const outerH = Math.round(width / ratio + now.height - now.innerHeight);
+
+      // Giữ nguyên mép mà người dùng không kéo; nếu không kéo thì giữ mép gần cạnh màn hình hơn
+      const keepRight =
+        dragged && dw > 0.01
+          ? now.left !== last.left
+          : now.left + now.width / 2 > availLeft + availWidth / 2;
+      const keepBottom =
+        dragged && dh > 0.01
+          ? now.top !== last.top
+          : now.top + now.height / 2 > availTop + availHeight / 2;
+      const target = {
+        left: Math.round(keepRight ? now.left + now.width - outerW : now.left),
+        top: Math.round(keepBottom ? now.top + now.height - outerH : now.top),
+        width: outerW,
+        height: outerH
+      };
+
+      // Chrome giới hạn kích thước cửa sổ -> không lặp lại một yêu cầu không thực hiện được
+      const request = JSON.stringify([target, now.width, now.height]);
+      if (request === lastRequest) return;
+      lastRequest = request;
+      last = null;
+      try {
+        chrome.runtime.sendMessage({ type: "FIT_PIP", current: now, target }).catch(() => {});
+      } catch (_) {}
+    };
+
+    const schedule = (delay) => {
+      clearTimeout(timer);
+      timer = setTimeout(fit, delay);
+    };
+    pipWin.addEventListener("resize", () => schedule(200)); // Chờ người dùng kéo xong
+    return { schedule };
   }
 
   async function openDocumentPiP(video) {
@@ -239,13 +505,9 @@
     });
     activePipWindow = pipWin;
 
-    // Lưu vị trí gốc để khôi phục khi đóng cửa sổ PiP
-    restoredVideoInfo = {
-      video,
-      parent: video.parentNode,
-      nextSibling: video.nextSibling,
-      originalStyle: video.getAttribute("style") || ""
-    };
+    // Nhiều trang tự tạm dừng khi thấy video rời khỏi trang -> phát tiếp trong giây đầu
+    let keepPlayingUntil = video.paused ? 0 : Date.now() + 1000;
+    rememberVideo(video);
 
     const doc = pipWin.document;
     doc.title = document.title || "PiP Pro";
@@ -263,10 +525,15 @@
       }
       video {
         width: 100% !important; height: 100% !important;
-        object-fit: contain !important;
+        max-width: none !important; max-height: none !important;
+        margin: 0 !important; border-radius: 0 !important; transform: none !important;
+        object-fit: cover !important;
         position: static !important;
         display: block !important;
+        object-view-box: var(--view-box, none) !important;
       }
+      /* Cửa sổ lệch hẳn tỉ lệ (chạm giới hạn kích thước): hiện đủ hình thay vì cắt mất nhiều */
+      .stage.letterbox video { object-fit: contain !important; }
       .controls {
         position: absolute; left: 0; right: 0; bottom: 0;
         padding: 24px 12px 10px;
@@ -403,7 +670,11 @@
       }
     };
 
-    playBtn.addEventListener("click", () => (video.paused ? video.play() : video.pause()));
+    const togglePlay = () => {
+      keepPlayingUntil = 0;
+      video.paused ? video.play() : video.pause();
+    };
+    playBtn.addEventListener("click", togglePlay);
     // Gắn vào stage (bị huỷ cùng cửa sổ PiP) thay vì vào video, để không sót listener khi
     // trả video về trang. Chặn ở pha capture để listener click của trang không chạy chồng.
     stage.addEventListener(
@@ -411,7 +682,7 @@
       (e) => {
         if (e.target !== video) return;
         e.stopImmediatePropagation();
-        video.paused ? video.play() : video.pause();
+        togglePlay();
       },
       true
     );
@@ -434,6 +705,7 @@
       // Đang tua quảng cáo -> lưu lại để áp dụng khi hết quảng cáo
       if (adState.inAd) adState.prevRate = rate;
       else video.playbackRate = rate;
+      saveRate(rate);
     });
     skipAdBtn.addEventListener("click", () => trySkipYouTubeAd(true));
     returnBtn.addEventListener("click", () => {
@@ -457,7 +729,7 @@
         changeVolume(-0.05);
       } else if (e.code === "Space") {
         e.preventDefault();
-        video.paused ? video.play() : video.pause();
+        togglePlay();
       } else if (e.code === "ArrowLeft") {
         video.currentTime = Math.max(0, video.currentTime - 5);
       } else if (e.code === "ArrowRight") {
@@ -467,8 +739,85 @@
       }
     });
 
-    const uiTimer = setInterval(syncUI, 250);
+    // Sự kiện media không nổi bọt nhưng bắt được ở pha capture, nên gắn một lần cho mọi video
+    let ratePending = false;
+    stage.addEventListener("loadedmetadata", () => {
+      ratePending = true; // Tải video mới làm tốc độ về 1x
+      applySavedRate(video);
+    }, true);
+    stage.addEventListener("playing", () => {
+      if (!ratePending) return;
+      ratePending = false;
+      applySavedRate(video);
+    }, true);
+    stage.addEventListener("pause", (e) => {
+      if (e.target === video && !video.ended && Date.now() < keepPlayingUntil) {
+        video.play().catch(() => {});
+      }
+    }, true);
+
+    const followVideo = (next) => {
+      const { muted, volume } = video;
+      followCandidate = null;
+      returnVideo();
+      video.pause();
+
+      rememberVideo(next);
+      keepPlayingUntil = Date.now() + 1000;
+      video = next;
+      stage.prepend(next);
+      // Giữ âm lượng đang nghe (trang thường tự phát video mới ở chế độ tắt tiếng)
+      if (!muted && next.muted && navigator.userActivation?.hasBeenActive) {
+        next.muted = false;
+        next.volume = volume;
+      }
+      applySavedRate(next);
+      registerMediaSession(next);
+      doc.title = document.title || "PiP Pro";
+    };
+
+    // Khung tự bo theo video, bỏ cả viền đen nằm sẵn trong hình
+    const bars = createBarDetector();
+    let crop = { x: 0, y: 0 };
+    const getRatio = () =>
+      video.videoWidth && video.videoHeight
+        ? (video.videoWidth * (1 - 2 * crop.x)) / (video.videoHeight * (1 - 2 * crop.y))
+        : 0;
+    const fitter = createWindowFitter(pipWin, getRatio);
+    let shownRatio = 0;
+    let tick = 0;
+    const syncFrame = () => {
+      if (!settings.autoCrop || isYouTubeAdPlaying()) crop = { x: 0, y: 0 };
+      else if (tick++ % 4 === 0) crop = bars.sample(video);
+
+      const pct = (n) => `${(n * 100).toFixed(2)}%`;
+      const viewBox = crop.x || crop.y ? `inset(${pct(crop.y)} ${pct(crop.x)})` : "none";
+      if (stage.style.getPropertyValue("--view-box") !== viewBox) {
+        stage.style.setProperty("--view-box", viewBox);
+      }
+
+      const ratio = getRatio();
+      if (!ratio) return;
+      if (Math.abs(ratio - shownRatio) > 0.005) {
+        shownRatio = ratio;
+        fitter.schedule(0);
+      }
+      const mismatch = (pipWin.innerWidth / pipWin.innerHeight) / ratio;
+      stage.classList.toggle("letterbox", mismatch > 1.25 || mismatch < 0.8);
+    };
+    stage.addEventListener("loadedmetadata", () => bars.reset(), true);
+
+    applySavedRate(video);
+    const uiTimer = setInterval(() => {
+      if (followCandidate && restoredVideoInfo && shouldFollow(followCandidate)) {
+        followVideo(followCandidate);
+        bars.reset();
+      }
+      syncUI();
+      syncFrame();
+    }, 250);
     syncUI();
+    syncFrame();
 
     pipWin.addEventListener("pagehide", () => {
       clearInterval(uiTimer);
@@ -591,6 +940,7 @@
     "playing",
     (e) => {
       updateAutoPip();
+      if (isDocPiPOpen() && e.target instanceof HTMLVideoElement) followCandidate = e.target;
 
       // Native PiP: trang chuyển sang video khác (lướt video ngắn, danh sách phát) -> đi theo
       const current = document.pictureInPictureElement;

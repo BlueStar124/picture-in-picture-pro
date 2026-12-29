@@ -118,8 +118,22 @@ chrome.commands.onCommand.addListener((command, tab) => {
   if (command === "toggle-pip") handleToggle(tab);
 });
 
-// Ghi nhớ tab đang mở Document PiP
+// Đổi cỡ cửa sổ Document PiP. Trang không biết id cửa sổ nên tìm theo vị trí: PiP là cửa sổ
+// luôn nằm trên cùng (alwaysOnTop).
+async function fitPipWindow({ current, target }) {
+  const distance = (w) =>
+    ["left", "top", "width", "height"].reduce((sum, k) => sum + Math.abs(w[k] - current[k]), 0);
+  const [win] = (await chrome.windows.getAll())
+    .filter((w) => w.alwaysOnTop)
+    .sort((a, b) => distance(a) - distance(b));
+  if (win) await chrome.windows.update(win.id, target);
+}
+
 chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (msg.type === "FIT_PIP" && sender.tab) {
+    fitPipWindow(msg).catch((e) => console.warn("[PiP Pro] Không đổi được cỡ cửa sổ PiP:", e));
+  }
+  // Ghi nhớ tab đang mở Document PiP
   if (msg.type === "PIP_STATE" && sender.tab) {
     const tabId = sender.tab.id;
     if (msg.open) {
