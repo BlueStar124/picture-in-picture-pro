@@ -10,6 +10,9 @@ module.exports = ({ check, sleep }) => [
       await sleep(2000);
       check(await t.pip(`!v.paused && w.getComputedStyle(v).opacity === "1"`), "Video dừng hoặc bị ẩn");
     }
+    await t.altP();
+    await sleep(1500);
+    check(await t.run(`[...document.querySelectorAll("video")].some((v) => !v.paused && getComputedStyle(v).opacity === "1")`), "Đóng PiP xong trang bị đen");
   } },
   { name: "YouTube thật: mở khung và nút video tiếp theo", run: async (t) => {
     await t.open("https://www.youtube.com/watch?v=aqz-KE-bpKQ", `document.querySelector("video")?.currentTime > 1 && !document.querySelector(".ad-showing")`);

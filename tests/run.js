@@ -60,6 +60,8 @@ async function openBrowser() {
 async function createTools({ ctx, sw }) {
   const page = await ctx.newPage();
   const cdp = await ctx.newCDPSession(page);
+  const logs = [];
+  page.on("console", (m) => m.text().includes("[PiP Pro]") && logs.push(m.text().split("\n")[0]));
 
   // KHÔNG dùng page.evaluate: Playwright tự cấp quyền "thao tác người dùng" cho trang, che mất
   // lỗi không mở được PiP khi người dùng chưa bấm vào trang.
@@ -106,7 +108,7 @@ async function createTools({ ctx, sw }) {
       await t.altP();
       await until("mở cửa sổ PiP", t.isOpen).catch(async (e) => {
         const count = await sw.evaluate(() => commandCount);
-        throw new Error(`${e.message} (extension nhận phím tắt ${count} lần)`);
+        throw new Error(`${e.message} (extension nhận phím tắt ${count} lần) ${logs.join(" | ")}`);
       });
       await sleep(400);
     },

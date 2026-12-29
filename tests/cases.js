@@ -13,6 +13,14 @@ module.exports = ({ check, sleep }) => {
         await t.until("video về trang", () => t.run(`!!document.querySelector("video") && !documentPictureInPicture.window`));
       }
     } },
+    { name: "Trang vẽ hình qua canvas (TikTok): đóng PiP không bị đen", run: async (t) => {
+      await t.open("https://wide.test/");
+      await t.run(`v.style.opacity = "0"`);
+      await t.openPip();
+      check(await t.pip(`w.getComputedStyle(v).opacity === "1"`), "Đen hình trong cửa sổ PiP");
+      await t.altP();
+      await t.until("video hiện lại trên trang", () => t.run(`!!window.v && v.ownerDocument === document && getComputedStyle(v).opacity === "1"`));
+    } },
     { name: "Không có video thì báo trên trang", run: async (t) => {
       await t.open("https://empty.test/", "document.body");
       await t.altP();

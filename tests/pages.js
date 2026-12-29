@@ -40,11 +40,11 @@ const html = (body) => `<!doctype html><meta charset="utf-8"><style>body{margin:
 
 const single = (w, h, pillar) =>
   html(`<video id="v" muted loop style="width:640px;height:360px;display:block"></video>
-  <script>${CLIP} clip(${w}, ${h}, ${!!pillar}).then((u) => { v.src = u; v.play(); window.ready = 1; })</script>`);
+  <script>${CLIP} clip(${w}, ${h}, ${!!pillar}).then((u) => { v.src = u; return v.play(); }).then(() => (window.ready = 1))</script>`);
 
 const youtube = html(`<div class="html5-video-player" id="p">
   <video id="v" loop src="${wav(60)}" style="width:640px;height:360px;display:block"></video></div>
-  <script>window.ready = 1; v.play()</script>`);
+  <script>v.play().then(() => (window.ready = 1))</script>`);
 
 // Bảng tin kiểu Facebook: mỗi video một thẻ, trang tự tắt tiếng lại và phát lại từ đầu
 const feed = html(`<style>.p{height:100vh;display:flex;align-items:center;justify-content:center}

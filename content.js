@@ -339,6 +339,12 @@
     const { video, parent, nextSibling, originalStyle, placeholder } = restoredVideoInfo;
     if (originalStyle === null) video.removeAttribute("style");
     else video.setAttribute("style", originalStyle);
+    // TikTok ẩn thẻ video và vẽ hình qua canvas, nhưng lớp vẽ đó ngừng chạy sau khi video rời trang
+    // (chỉ còn nền đen) -> hiện thẳng video lên trên. Trang muốn vẽ lại thì tự đặt opacity như cũ.
+    if (video.style.opacity === "0") {
+      video.style.opacity = "1";
+      video.style.zIndex = "1";
+    }
     if (placeholder.parentNode) {
       placeholder.replaceWith(video);
     } else if (parent) {
