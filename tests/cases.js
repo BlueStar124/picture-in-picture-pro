@@ -20,6 +20,10 @@ module.exports = ({ check, sleep }) => {
       check(await t.pip(`w.getComputedStyle(v).opacity === "1"`), "Đen hình trong cửa sổ PiP");
       await t.altP();
       await t.until("video hiện lại trên trang", () => t.run(`!!window.v && v.ownerDocument === document && getComputedStyle(v).opacity === "1"`));
+      await sleep(400);
+      await t.openPip(); // Mở lại: video không được đè lên các nút
+      await (await t.pipPage()).locator(".play-btn").click({ timeout: 2000 });
+      await t.until("nút tạm dừng hoạt động", () => t.pip("v.paused"), 2000);
     } },
     { name: "Không có video thì báo trên trang", run: async (t) => {
       await t.open("https://empty.test/", "document.body");

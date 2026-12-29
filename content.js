@@ -711,6 +711,7 @@
         margin: 0 !important; border-radius: 0 !important; transform: none !important;
         object-fit: cover !important;
         position: static !important;
+        z-index: auto !important; /* Không để video đè lên các nút */
         display: block !important;
         object-view-box: var(--view-box, none) !important;
         /* TikTok ẩn video (opacity: 0) cho tới khi tự nó cho hiện */
