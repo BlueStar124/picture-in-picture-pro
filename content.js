@@ -27,6 +27,7 @@
         if (key in settings) settings[key] = changes[key].newValue;
       }
       updateAutoPip();
+      if (isYouTube) checkAds();
     });
   }
 
@@ -124,7 +125,7 @@
     const skipBtn = document.querySelector(
       ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button"
     );
-    if (skipBtn && (manual || settings.autoSkipAds)) {
+    if (skipBtn && (manual || (settings.autoSkipAds && isYouTubeAdPlaying()))) {
       skipBtn.click();
       return true;
     }
@@ -164,16 +165,44 @@
     return false;
   }
 
-  if (isYouTube) {
-    setInterval(() => {
-      if (settings.autoSkipAds || settings.fastForwardAds) {
-        trySkipYouTubeAd(false);
-      } else {
-        // Người dùng tắt cả hai tuỳ chọn giữa lúc có quảng cáo
-        restoreAfterAd();
-      }
-    }, 350);
+  // Không quét liên tục: YouTube đổi class của trình phát khi có quảng cáo, nên chỉ cần theo dõi
+  // class đó. Bộ hẹn giờ chỉ chạy trong lúc đang có quảng cáo.
+  let adTimer = null;
+  let adCheckPending = null;
+  let onAdChange = null; // Cửa sổ PiP đăng ký để cập nhật nút "Bỏ qua QC"
+  const watchedPlayers = new WeakSet();
+  const playerObserver = new MutationObserver(() => {
+    adCheckPending ??= setTimeout(checkAds, 100);
+  });
+
+  function checkAds() {
+    clearTimeout(adCheckPending);
+    adCheckPending = null;
+    if (settings.autoSkipAds || settings.fastForwardAds) {
+      trySkipYouTubeAd(false);
+    } else {
+      restoreAfterAd(); // Người dùng tắt cả hai tuỳ chọn giữa lúc có quảng cáo
+    }
+    onAdChange?.();
+
+    const active = isYouTubeAdPlaying() || adState.inAd;
+    if (active && !adTimer) {
+      adTimer = setInterval(checkAds, 350);
+    } else if (!active && adTimer) {
+      clearInterval(adTimer);
+      adTimer = null;
+    }
   }
+
+  function watchYouTubePlayer(video) {
+    const player = video.closest?.(".html5-video-player");
+    if (!player || watchedPlayers.has(player)) return;
+    watchedPlayers.add(player);
+    playerObserver.observe(player, { attributes: true, attributeFilter: ["class"] });
+    checkAds();
+  }
+
+  if (isYouTube) document.querySelectorAll("video").forEach(watchYouTubePlayer);
 
   // =========================================================================
   // 3. MEDIA SESSION HANDLERS (Hỗ trợ nút điều khiển cho Native PiP)
@@ -278,6 +307,18 @@
     video.after(placeholder);
   }
 
+  // Trang có thể căn video bằng transform, flex... -> dời ô thông báo về đúng chỗ video từng đứng.
+  // Phải gọi SAU khi chuyển video đi.
+  function alignPlaceholder(target) {
+    const { placeholder } = restoredVideoInfo;
+    const now = placeholder.getBoundingClientRect();
+    const dx = target.left - now.left;
+    const dy = target.top - now.top;
+    if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+      placeholder.style.transform = `translate(${dx}px, ${dy}px)`;
+    }
+  }
+
   // Trả video về vị trí gốc trên trang
   function returnVideo() {
     const { video, parent, nextSibling, originalStyle, placeholder } = restoredVideoInfo;
@@ -298,7 +339,8 @@
   function restoreVideoFromDocPiP() {
     if (!restoredVideoInfo) return;
     returnVideo();
-    followCandidate = null;
+    onPagePlaying = null;
+    onAdChange = null;
     activePipWindow = null;
     autoOpened = false;
     notifyPipState(false);
@@ -306,7 +348,7 @@
 
   // Trang dạng lướt (TikTok, Facebook...): mỗi video một thẻ riêng. Khi người dùng lướt sang
   // video khác thì cửa sổ PiP đi theo.
-  let followCandidate = null; // Video vừa bắt đầu phát trên trang trong lúc đang mở PiP
+  let onPagePlaying = null; // Cửa sổ PiP đăng ký để biết trang vừa phát video khác
 
   function isMostlyVisible(el) {
     const r = el.getBoundingClientRect();
@@ -316,13 +358,65 @@
     return w > 0 && h > 0 && w * h >= 0.5 * Math.min(r.width * r.height, innerWidth * innerHeight);
   }
 
-  function shouldFollow(next) {
-    const { video, placeholder, area } = restoredVideoInfo;
+  // Bỏ qua video xem trước / quảng cáo nhỏ hơn hẳn video đang xem
+  const isSimilarSize = (v) => v.offsetWidth * v.offsetHeight >= 0.5 * restoredVideoInfo.area;
+
+  // navigating: người dùng vừa bấm/lăn chuột chuyển video trong cửa sổ PiP
+  function shouldFollow(next, navigating) {
+    const { video, placeholder } = restoredVideoInfo;
     if (next === video || next.paused || next.ended || !next.isConnected) return false;
-    // Bỏ qua video xem trước / quảng cáo nhỏ hơn hẳn video đang xem
-    if (next.offsetWidth * next.offsetHeight < 0.5 * area) return false;
+    if (!isSimilarSize(next)) return false;
+    if (navigating) return true;
     // Chỉ đi theo khi người dùng đã lướt khỏi chỗ của video cũ
     return isMostlyVisible(next) && !(placeholder.isConnected && isMostlyVisible(placeholder));
+  }
+
+  // Nút chuyển video có sẵn của trang. feed: trang dạng lướt, cho phép lăn chuột để chuyển.
+  const SITE_NAV = [
+    { feed: true, prev: '[data-e2e="feed-navigation-prev"]', next: '[data-e2e="feed-navigation-next"]' },
+    { feed: true, prev: '[data-e2e="arrow-left"]', next: '[data-e2e="arrow-right"]' },
+    { feed: true, prev: "#navigation-button-up button", next: "#navigation-button-down button" },
+    { feed: false, prev: ".ytp-prev-button", next: ".ytp-next-button" }
+  ];
+  const isUsable = (el, feed) =>
+    !!el &&
+    !el.disabled &&
+    el.getAttribute("aria-disabled") !== "true" &&
+    // YouTube có thể giấu nút dù vẫn dùng được, và chỉ báo qua aria-disabled
+    (!feed || el.offsetWidth > 0);
+
+  // Video liền trước/sau trên trang, tính từ chỗ của video đang xem
+  function findSibling(direction) {
+    const { placeholder } = restoredVideoInfo;
+    const position = placeholder.isConnected ? Node.DOCUMENT_POSITION_FOLLOWING : 0;
+    const list = [...document.querySelectorAll("video")].filter(isSimilarSize);
+    if (!position) return direction > 0 ? list[0] : undefined;
+    const after = (v) => !!(placeholder.compareDocumentPosition(v) & position);
+    return direction > 0 ? list.find(after) : list.filter((v) => !after(v)).pop();
+  }
+
+  // Trả về { feed, prev, next }, trong đó prev/next là hàm chuyển video hoặc null
+  function getNavigation() {
+    for (const site of SITE_NAV) {
+      const prev = document.querySelector(site.prev);
+      const next = document.querySelector(site.next);
+      const canPrev = isUsable(prev, site.feed);
+      const canNext = isUsable(next, site.feed);
+      if (!canPrev && !canNext) continue;
+      return {
+        feed: site.feed,
+        prev: canPrev ? () => prev.click() : null,
+        next: canNext ? () => next.click() : null
+      };
+    }
+    if (isYouTube) return { feed: false, prev: null, next: null };
+    const scrollTo = (v) => v && (() => v.scrollIntoView({ block: "center" }));
+    const { video } = restoredVideoInfo;
+    return {
+      feed: video.videoHeight > video.videoWidth,
+      prev: scrollTo(findSibling(-1)) || null,
+      next: scrollTo(findSibling(1)) || null
+    };
   }
 
   // Tìm viền đen nằm sẵn trong hình (ví dụ video 4:3 đăng lên khung 16:9) để cắt bỏ.
@@ -337,6 +431,7 @@
     let history = [];
     let crop = NONE;
     let locked = false;
+    let samples = 0;
 
     // Đếm số hàng/cột đen liên tiếp từ mép; edge = phần sáng của hàng ngay bên trong mép đó
     const measure = (count, litAt) => {
@@ -350,6 +445,11 @@
         history = [];
         crop = NONE;
         locked = false;
+        samples = 0;
+      },
+      // Đã kết luận xong, không cần lấy mẫu nữa
+      get done() {
+        return locked || (samples > 20 && !crop.x && !crop.y);
       },
       sample(video) {
         if (locked || video.paused || video.readyState < 2 || !video.videoWidth) return crop;
@@ -405,6 +505,7 @@
           }
         }
 
+        samples++;
         history.push(result);
         if (history.length > WINDOW) history.shift();
         if (history.length === WINDOW) {
@@ -496,9 +597,12 @@
     return { schedule };
   }
 
+  // TikTok: giữ một khung dọc cố định như điện thoại, lướt video nào cũng không đổi cỡ
+  const FIXED_RATIO = /(^|\.)tiktok\.com$/.test(location.hostname) ? 9 / 16 : 0;
+
   async function openDocumentPiP(video) {
     // Mở đúng tỉ lệ khung hình (kể cả video dọc) để không bị viền đen
-    const ratio = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
+    const ratio = FIXED_RATIO ? FIXED_RATIO : video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
     const pipWin = await window.documentPictureInPicture.requestWindow({
       width: ratio >= 1 ? 480 : Math.max(270, Math.round(480 * ratio)),
       height: ratio >= 1 ? Math.round(480 / ratio) : 480
@@ -507,6 +611,7 @@
 
     // Nhiều trang tự tạm dừng khi thấy video rời khỏi trang -> phát tiếp trong giây đầu
     let keepPlayingUntil = video.paused ? 0 : Date.now() + 1000;
+    const videoRect = video.getBoundingClientRect();
     rememberVideo(video);
 
     const doc = pipWin.document;
@@ -531,8 +636,11 @@
         position: static !important;
         display: block !important;
         object-view-box: var(--view-box, none) !important;
+        /* TikTok ẩn video (opacity: 0) cho tới khi tự nó cho hiện */
+        opacity: 1 !important; visibility: visible !important; filter: none !important;
+        transition: none !important; animation: none !important;
       }
-      /* Cửa sổ lệch hẳn tỉ lệ (chạm giới hạn kích thước): hiện đủ hình thay vì cắt mất nhiều */
+      /* Cửa sổ lệch hẳn tỉ lệ (chạm giới hạn kích thước, hoặc video ngang trên TikTok): hiện đủ hình thay vì cắt mất nhiều */
       .stage.letterbox video { object-fit: contain !important; }
       .controls {
         position: absolute; left: 0; right: 0; bottom: 0;
@@ -581,6 +689,7 @@
     const stage = doc.createElement("div");
     stage.className = "stage";
     stage.appendChild(video);
+    alignPlaceholder(videoRect);
 
     const skipAdBtn = doc.createElement("button");
     skipAdBtn.className = "skip-ad-btn";
@@ -603,7 +712,8 @@
           <button class="play-btn" title="Phát / Tạm dừng">⏯</button>
           <button class="back-btn" title="Lùi 10s">-10s</button>
           <button class="fwd-btn" title="Tới 10s">+10s</button>
-          <button class="next-btn" title="Video tiếp theo" hidden>⏭</button>
+          <button class="prev-btn" title="Video trước (Page Up)" hidden>⏮</button>
+          <button class="next-btn" title="Video tiếp theo (Page Down)" hidden>⏭</button>
           <button class="mute-btn" title="Tắt / Bật tiếng (M)">🔊</button>
           <input type="range" class="vol" min="0" max="1" step="0.05" value="${video.volume}" />
         </div>
@@ -627,6 +737,7 @@
     const playBtn = controls.querySelector(".play-btn");
     const backBtn = controls.querySelector(".back-btn");
     const fwdBtn = controls.querySelector(".fwd-btn");
+    const prevBtn = controls.querySelector(".prev-btn");
     const nextBtn = controls.querySelector(".next-btn");
     const muteBtn = controls.querySelector(".mute-btn");
     const volEl = controls.querySelector(".vol");
@@ -655,7 +766,8 @@
       playBtn.textContent = video.paused ? "▶" : "⏸";
       muteBtn.textContent = video.muted || video.volume === 0 ? "🔇" : "🔊";
       volEl.value = video.muted ? 0 : video.volume;
-      if (Number.isFinite(video.duration) && video.duration > 0) {
+      // Thanh tua đang ẩn thì khỏi vẽ lại
+      if (stage.matches(":hover") && Number.isFinite(video.duration) && video.duration > 0) {
         seekEl.max = video.duration;
         seekEl.value = video.currentTime;
         timeEl.textContent = `${formatTime(video.currentTime)} / ${formatTime(video.duration)}`;
@@ -688,10 +800,46 @@
     );
     backBtn.addEventListener("click", () => (video.currentTime = Math.max(0, video.currentTime - 10)));
     fwdBtn.addEventListener("click", () => (video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 10)));
-    if (isYouTube) {
-      nextBtn.hidden = false;
-      nextBtn.addEventListener("click", () => document.querySelector(".ytp-next-button")?.click());
-    }
+    // Chuyển video ngay trong cửa sổ PiP: nút ⏮ ⏭, Page Up/Down, hoặc lăn chuột ở trang dạng lướt
+    let navigatingUntil = 0;
+    const navigate = (direction) => {
+      const go = getNavigation()[direction > 0 ? "next" : "prev"];
+      if (!go) return;
+      navigatingUntil = Date.now() + 3000;
+      // Tab nền: trình duyệt ngừng vẽ nên trang thường không tự phát video kế tiếp -> tự phát hộ
+      const fallback = findSibling(direction);
+      const before = video;
+      const source = video.currentSrc;
+      go();
+      setTimeout(() => {
+        if (activePipWindow !== pipWin || video !== before || video.currentSrc !== source) return;
+        if (!fallback?.isConnected || isYouTube) return;
+        followVideo(fallback);
+        video.play().catch(() => {});
+      }, 1200);
+    };
+    const syncNavigation = () => {
+      const nav = getNavigation();
+      prevBtn.hidden = !nav.prev;
+      nextBtn.hidden = !nav.next;
+    };
+    prevBtn.addEventListener("click", () => navigate(-1));
+    nextBtn.addEventListener("click", () => navigate(1));
+
+    let wheelLockedUntil = 0;
+    stage.addEventListener(
+      "wheel",
+      (e) => {
+        const now = Date.now();
+        const locked = now < wheelLockedUntil;
+        // Bàn di chuột còn trôi quán tính -> kéo dài khoá để một lần vuốt chỉ chuyển một video
+        if (locked) wheelLockedUntil = Math.max(wheelLockedUntil, now + 150);
+        if (locked || Math.abs(e.deltaY) < 20 || !getNavigation().feed) return;
+        wheelLockedUntil = now + 700;
+        navigate(Math.sign(e.deltaY));
+      },
+      { passive: true }
+    );
     muteBtn.addEventListener("click", () => (video.muted = !video.muted));
     volEl.addEventListener("input", () => {
       video.muted = false;
@@ -723,6 +871,9 @@
       if (e.code.startsWith("Arrow")) e.preventDefault(); // Không để thanh trượt/ô chọn xử lý trùng
       if (e.code === "Escape") {
         pipWin.close();
+      } else if (e.code === "PageDown" || e.code === "PageUp") {
+        e.preventDefault();
+        navigate(e.code === "PageDown" ? 1 : -1);
       } else if (e.code === "ArrowUp") {
         changeVolume(0.05);
       } else if (e.code === "ArrowDown") {
@@ -758,14 +909,16 @@
 
     const followVideo = (next) => {
       const { muted, volume } = video;
-      followCandidate = null;
+      navigatingUntil = 0;
       returnVideo();
       video.pause();
 
+      const rect = next.getBoundingClientRect();
       rememberVideo(next);
-      keepPlayingUntil = Date.now() + 1000;
+      keepPlayingUntil = Date.now() + 2500;
       video = next;
       stage.prepend(next);
+      alignPlaceholder(rect);
       // Giữ âm lượng đang nghe (trang thường tự phát video mới ở chế độ tắt tiếng)
       if (!muted && next.muted && navigator.userActivation?.hasBeenActive) {
         next.muted = false;
@@ -774,22 +927,23 @@
       applySavedRate(next);
       registerMediaSession(next);
       doc.title = document.title || "PiP Pro";
+      resetFrame();
+      syncUI();
+      syncNavigation();
     };
 
     // Khung tự bo theo video, bỏ cả viền đen nằm sẵn trong hình
     const bars = createBarDetector();
     let crop = { x: 0, y: 0 };
-    const getRatio = () =>
+    const getVideoRatio = () =>
       video.videoWidth && video.videoHeight
         ? (video.videoWidth * (1 - 2 * crop.x)) / (video.videoHeight * (1 - 2 * crop.y))
         : 0;
+    const getRatio = () => FIXED_RATIO || getVideoRatio();
     const fitter = createWindowFitter(pipWin, getRatio);
     let shownRatio = 0;
-    let tick = 0;
+    let barTimer = null;
     const syncFrame = () => {
-      if (!settings.autoCrop || isYouTubeAdPlaying()) crop = { x: 0, y: 0 };
-      else if (tick++ % 4 === 0) crop = bars.sample(video);
-
       const pct = (n) => `${(n * 100).toFixed(2)}%`;
       const viewBox = crop.x || crop.y ? `inset(${pct(crop.y)} ${pct(crop.x)})` : "none";
       if (stage.style.getPropertyValue("--view-box") !== viewBox) {
@@ -802,25 +956,83 @@
         shownRatio = ratio;
         fitter.schedule(0);
       }
-      const mismatch = (pipWin.innerWidth / pipWin.innerHeight) / ratio;
+      const mismatch = pipWin.innerWidth / pipWin.innerHeight / (getVideoRatio() || ratio);
       stage.classList.toggle("letterbox", mismatch > 1.25 || mismatch < 0.8);
     };
-    stage.addEventListener("loadedmetadata", () => bars.reset(), true);
+    // Dò viền đen mỗi giây một khung hình thu nhỏ, chỉ khi đang phát và chưa kết luận xong
+    const stopBarTimer = () => {
+      clearInterval(barTimer);
+      barTimer = null;
+    };
+    const startBarTimer = () => {
+      if (barTimer || FIXED_RATIO || !settings.autoCrop || video.paused || bars.done) return;
+      barTimer = setInterval(() => {
+        crop = bars.sample(video);
+        syncFrame();
+        if (bars.done) stopBarTimer();
+      }, 1000);
+    };
+    const resetFrame = () => {
+      stopBarTimer();
+      bars.reset();
+      crop = { x: 0, y: 0 };
+      syncFrame();
+      startBarTimer();
+    };
+
+    // Giao diện cập nhật theo sự kiện của video, không dùng bộ hẹn giờ: tạm dừng thì không tốn CPU
+    for (const type of ["timeupdate", "play", "pause", "volumechange", "ratechange", "durationchange", "seeked"]) {
+      stage.addEventListener(type, syncUI, true);
+    }
+    stage.addEventListener("mouseenter", () => {
+      syncUI();
+      syncNavigation();
+    });
+    stage.addEventListener("loadedmetadata", resetFrame, true);
+    stage.addEventListener("resize", syncFrame, true); // Video đổi độ phân giải
+    stage.addEventListener("playing", startBarTimer, true);
+    stage.addEventListener("pause", stopBarTimer, true);
+    pipWin.addEventListener("resize", syncFrame);
+    onAdChange = syncUI;
+
+    // Đi theo video mới: kiểm tra vài lần sau khi trang phát video khác (chờ cuộn xong) và khi cuộn
+    let candidate = null;
+    const tryFollow = () => {
+      if (!candidate || activePipWindow !== pipWin) return;
+      if (!shouldFollow(candidate, Date.now() < navigatingUntil)) return;
+      const next = candidate;
+      candidate = null;
+      followVideo(next);
+    };
+    onPagePlaying = (next) => {
+      candidate = next;
+      for (const delay of [0, 300, 800, 1500]) setTimeout(tryFollow, delay);
+    };
+    let scrollTimer = null;
+    const onScroll = () => {
+      if (!candidate) return;
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(tryFollow, 200);
+    };
+    document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+
+    // Một số trang (TikTok) tự dừng video khi người dùng rời tab, trong khi PiP vẫn đang được xem
+    const onPageHidden = () => {
+      if (document.visibilityState === "hidden" && !video.paused) {
+        keepPlayingUntil = Date.now() + 1500;
+      }
+    };
+    document.addEventListener("visibilitychange", onPageHidden, true);
 
     applySavedRate(video);
-    const uiTimer = setInterval(() => {
-      if (followCandidate && restoredVideoInfo && shouldFollow(followCandidate)) {
-        followVideo(followCandidate);
-        bars.reset();
-      }
-      syncUI();
-      syncFrame();
-    }, 250);
     syncUI();
-    syncFrame();
+    syncNavigation();
+    resetFrame();
 
     pipWin.addEventListener("pagehide", () => {
-      clearInterval(uiTimer);
+      stopBarTimer();
+      document.removeEventListener("scroll", onScroll, { capture: true });
+      document.removeEventListener("visibilitychange", onPageHidden, true);
       restoreVideoFromDocPiP();
     });
 
@@ -905,11 +1117,11 @@
   // tiếng, và cho mở PiP lúc đó mà không cần click. Chỉ hoạt động ở frame chính.
   let autoPipRegistered = false;
 
-  function updateAutoPip() {
+  function updateAutoPip(playingVideo) {
     if (window !== window.top || !("mediaSession" in navigator)) return;
     // Bỏ qua video call (luồng trực tiếp từ camera) để không phá điều khiển của trang họp
-    const wanted =
-      settings.autoPip && collectVideos().some((v) => !v.paused && !v.srcObject);
+    const videos = playingVideo ? [playingVideo] : [...document.querySelectorAll("video")];
+    const wanted = settings.autoPip && videos.some((v) => !v.paused && !v.srcObject);
     try {
       if (wanted) {
         navigator.mediaSession.setActionHandler("enterpictureinpicture", autoOpenPiP);
@@ -939,8 +1151,10 @@
   document.addEventListener(
     "playing",
     (e) => {
-      updateAutoPip();
-      if (isDocPiPOpen() && e.target instanceof HTMLVideoElement) followCandidate = e.target;
+      if (!(e.target instanceof HTMLVideoElement)) return;
+      updateAutoPip(e.target);
+      if (isYouTube) watchYouTubePlayer(e.target);
+      onPagePlaying?.(e.target);
 
       // Native PiP: trang chuyển sang video khác (lướt video ngắn, danh sách phát) -> đi theo
       const current = document.pictureInPictureElement;

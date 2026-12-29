@@ -9,10 +9,11 @@ Extension Chrome (Manifest V3) kết hợp **Picture-in-Picture nâng cao (Docum
 - **Báo rõ khi không bật được PiP**: Hiện thông báo ngay trên trang.
 - **Một cú bấm**: Bấm icon PiP Pro là bật/tắt ngay, không qua menu.
 - **Tự bật khi chuyển tab, tự đóng khi quay lại**: Cần Chrome 134+; trình duyệt có thể hỏi xin phép ở lần đầu.
-- **Khung tự bo theo video**: Cửa sổ PiP luôn đúng tỉ lệ video, kể cả khi kéo giãn hoặc đổi video, và tự cắt viền đen nằm sẵn trong hình.
+- **Khung tự bo theo video**: Cửa sổ PiP luôn đúng tỉ lệ video, kể cả khi kéo giãn hoặc đổi video, và tự cắt viền đen nằm sẵn trong hình. Riêng TikTok giữ một khung dọc 9:16 cố định.
 - **Nhớ tốc độ phát**: Tốc độ chọn trong cửa sổ PiP được dùng lại cho các video sau mở trong PiP.
 - **Đi theo video mới**: Lướt sang video khác trên trang dạng TikTok / Facebook thì cửa sổ PiP tự đổi theo.
 - **Thông báo ở chỗ trống**: Chỗ video trên trang gốc hiện "Đang phát ở cửa sổ nổi", bấm vào để đưa video về.
+- **Lướt ngay trong cửa sổ nổi**: Trên trang dạng lướt như TikTok, lăn chuột trong cửa sổ PiP để chuyển video; hoặc dùng nút ⏮ ⏭, phím `Page Up` / `Page Down`.
 - **Phụ đề YouTube** hiện ngay trong cửa sổ PiP, kèm nút video tiếp theo.
 - **Cài đặt**: Chuột phải vào icon PiP Pro → **Tuỳ chọn (Options)**.
 - **Skip quảng cáo YouTube ngay cả khi đang PiP**:

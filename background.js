@@ -30,10 +30,38 @@ async function probeFrames(tabId) {
     target: { tabId, allFrames: true },
     func: () => ({
       ready: !!window.__PIP_PRO__,
+      hasVideo: !!document.querySelector("video"),
       info: window.__PIP_PRO__?.getFrameInfo() ?? null
     })
   });
   return results.filter((r) => r.result).map((r) => ({ frameId: r.frameId, ...r.result }));
+}
+
+// Để nhẹ máy, content script không chạy sẵn trong iframe mà chỉ nạp khi người dùng bật PiP.
+// Trả về danh sách frame mới.
+async function injectFrames(tabId, frames) {
+  if (!frames.length) return probeFrames(tabId);
+  await Promise.allSettled(
+    frames.map((f) =>
+      chrome.scripting.executeScript({
+        target: { tabId, frameIds: [f.frameId] },
+        files: ["content.js"]
+      })
+    )
+  );
+  return probeFrames(tabId);
+}
+
+// Ưu tiên frame đang mở PiP (để đóng lại), rồi video đang phát, rồi diện tích lớn nhất
+function pickFrame(frames) {
+  return frames
+    .filter((f) => f.info)
+    .sort(
+      (a, b) =>
+        b.info.hasPip - a.info.hasPip ||
+        b.info.playing - a.info.playing ||
+        b.info.area - a.info.area
+    )[0];
 }
 
 // Trả về { ok: true } hoặc { ok: false, message, tabId }
@@ -54,29 +82,19 @@ async function togglePiPOnActiveTab(tab) {
   if (!frames.some((f) => f.frameId === 0 && f.ready)) {
     // Khi cửa sổ PiP đang được focus, tab "active" chính là cửa sổ PiP (không có content script)
     if (await closeOpenPiP()) return { ok: true };
-
-    // Tab mở trước khi cài extension -> inject content script
-    try {
-      await chrome.scripting.executeScript({
-        target: { tabId: tab.id, allFrames: true },
-        files: ["content.js"]
-      });
-      frames = await probeFrames(tab.id);
-    } catch (e) {
-      console.warn("[PiP Pro] Không thể chạy trên tab này:", e);
-      return fail("RESTRICTED");
-    }
+    if (!frames.some((f) => f.frameId === 0)) return fail("RESTRICTED");
   }
 
-  // Ưu tiên frame đang mở PiP (để đóng lại), rồi video đang phát, rồi diện tích lớn nhất
-  const [best] = frames
-    .filter((f) => f.info)
-    .sort(
-      (a, b) =>
-        b.info.hasPip - a.info.hasPip ||
-        b.info.playing - a.info.playing ||
-        b.info.area - a.info.area
-    );
+  // Frame chính có thể chưa có content script nếu tab mở trước khi cài extension
+  const missing = frames.filter((f) => !f.ready);
+  const likely = missing.filter((f) => f.frameId === 0 || f.hasVideo);
+  if (likely.length) frames = await injectFrames(tab.id, likely);
+  let best = pickFrame(frames);
+  if (!best && missing.length > likely.length) {
+    // Video có thể nằm trong Shadow DOM của iframe
+    frames = await injectFrames(tab.id, frames.filter((f) => !f.ready));
+    best = pickFrame(frames);
+  }
   if (!best) return fail("NO_VIDEO");
 
   try {
