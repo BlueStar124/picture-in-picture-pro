@@ -13,7 +13,7 @@
 
   let settings = { ...DEFAULT_SETTINGS };
   let activePipWindow = null;
-  let restoredVideoInfo = null; // { video, parent, nextSibling, originalStyle, placeholder, area }
+  let restoredVideoInfo = null; // { video, parent, nextSibling, originalStyle, placeholder, width, area }
   let autoOpened = false; // PiP được mở tự động do chuyển tab
 
   // Load & sync settings
@@ -125,9 +125,9 @@
     const skipBtn = document.querySelector(
       ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button"
     );
+    // Bấm xong vẫn tua tiếp bên dưới: nút có thể chưa dùng được (đang đếm ngược)
     if (skipBtn && (manual || (settings.autoSkipAds && isYouTubeAdPlaying()))) {
       skipBtn.click();
-      return true;
     }
 
     // 3. Xử lý quảng cáo không có nút skip (tua nhanh + tắt tiếng)
@@ -140,6 +140,7 @@
           adState.inAd = true;
           adState.prevMuted = video.muted;
           adState.prevRate = video.playbackRate || 1;
+          adState.startedAt = Date.now();
         }
         video.muted = true;
         if (video.playbackRate < 16) {
@@ -147,7 +148,13 @@
             video.playbackRate = 16;
           } catch (_) {}
         }
+        // YouTube báo có quảng cáo trước khi đổi nguồn phát: chờ một chút để không tua nhầm
+        // video chính
+        const swapping =
+          !manual &&
+          video.currentSrc === adState.contentSrc && Date.now() - adState.startedAt < 700;
         if (
+          !swapping &&
           Number.isFinite(video.duration) &&
           video.duration > 0 &&
           video.currentTime < video.duration - 0.2
@@ -160,6 +167,7 @@
       }
     } else {
       restoreAfterAd();
+      if (!adPlaying && video) adState.contentSrc = video.currentSrc;
     }
 
     return false;
@@ -171,9 +179,10 @@
   let adCheckPending = null;
   let onAdChange = null; // Cửa sổ PiP đăng ký để cập nhật nút "Bỏ qua QC"
   const watchedPlayers = new WeakSet();
-  const playerObserver = new MutationObserver(() => {
+  const scheduleAdCheck = () => {
     adCheckPending ??= setTimeout(checkAds, 100);
-  });
+  };
+  const playerObserver = new MutationObserver(scheduleAdCheck);
 
   function checkAds() {
     clearTimeout(adCheckPending);
@@ -202,7 +211,11 @@
     checkAds();
   }
 
-  if (isYouTube) document.querySelectorAll("video").forEach(watchYouTubePlayer);
+  if (isYouTube) {
+    document.querySelectorAll("video").forEach(watchYouTubePlayer);
+    // Quảng cáo kế tiếp vừa tải xong -> xử lý ngay
+    document.addEventListener("loadedmetadata", scheduleAdCheck, true);
+  }
 
   // =========================================================================
   // 3. MEDIA SESSION HANDLERS (Hỗ trợ nút điều khiển cho Native PiP)
@@ -302,6 +315,7 @@
       nextSibling: video.nextSibling,
       originalStyle: video.getAttribute("style"),
       placeholder,
+      width: video.offsetWidth,
       area: video.offsetWidth * video.offsetHeight
     };
     video.after(placeholder);
@@ -359,7 +373,10 @@
   }
 
   // Bỏ qua video xem trước / quảng cáo nhỏ hơn hẳn video đang xem
-  const isSimilarSize = (v) => v.offsetWidth * v.offsetHeight >= 0.5 * restoredVideoInfo.area;
+  // (bảng tin có thể xen video ngang với video dọc: cùng bề rộng nhưng diện tích khác nhau)
+  const isSimilarSize = (v) =>
+    v.offsetWidth * v.offsetHeight >= 0.5 * restoredVideoInfo.area ||
+    (v.offsetHeight > 0 && v.offsetWidth >= 0.8 * restoredVideoInfo.width);
 
   // navigating: người dùng vừa bấm/lăn chuột chuyển video trong cửa sổ PiP
   function shouldFollow(next, navigating) {
@@ -372,7 +389,13 @@
   }
 
   // Nút chuyển video có sẵn của trang. feed: trang dạng lướt, cho phép lăn chuột để chuyển.
+  const FEED_HOST = /(^|\.)(facebook|instagram)\.com$/.test(location.hostname);
   const SITE_NAV = [
+    {
+      feed: true, // Facebook Reels
+      prev: '[aria-label="Previous card" i], [aria-label="Thẻ trước đó" i]',
+      next: '[aria-label="Next card" i], [aria-label="Thẻ tiếp theo" i]'
+    },
     { feed: true, prev: '[data-e2e="feed-navigation-prev"]', next: '[data-e2e="feed-navigation-next"]' },
     { feed: true, prev: '[data-e2e="arrow-left"]', next: '[data-e2e="arrow-right"]' },
     { feed: true, prev: "#navigation-button-up button", next: "#navigation-button-down button" },
@@ -412,10 +435,12 @@
     if (isYouTube) return { feed: false, prev: null, next: null };
     const scrollTo = (v) => v && (() => v.scrollIntoView({ block: "center" }));
     const { video } = restoredVideoInfo;
+    // Bảng tin chỉ tải bài gần màn hình: chưa có video kế tiếp thì cuộn xuống để trang tải thêm
+    const loadMore = FEED_HOST && !location.pathname.startsWith("/reel") && (() => window.scrollBy({ top: innerHeight * 0.9 }));
     return {
-      feed: video.videoHeight > video.videoWidth,
+      feed: FEED_HOST || video.videoHeight > video.videoWidth,
       prev: scrollTo(findSibling(-1)) || null,
-      next: scrollTo(findSibling(1)) || null
+      next: scrollTo(findSibling(1)) || loadMore || null
     };
   }
 
@@ -806,6 +831,7 @@
       const go = getNavigation()[direction > 0 ? "next" : "prev"];
       if (!go) return;
       navigatingUntil = Date.now() + 3000;
+      soundGuardUntil = navigatingUntil; // Trang có thể tắt tiếng video cũ trước khi chuyển
       // Tab nền: trình duyệt ngừng vẽ nên trang thường không tự phát video kế tiếp -> tự phát hộ
       const fallback = findSibling(direction);
       const before = video;
@@ -840,11 +866,76 @@
       },
       { passive: true }
     );
-    muteBtn.addEventListener("click", () => (video.muted = !video.muted));
-    volEl.addEventListener("input", () => {
-      video.muted = false;
-      video.volume = parseFloat(volEl.value);
-    });
+    // Âm thanh: nhớ lựa chọn của người dùng và giữ nguyên qua các video sau. Nhiều trang
+    // (Facebook) tạo video mới ở chế độ tắt tiếng, hoặc tự tắt lại ngay khi phát.
+    let wantMuted = adState.inAd ? adState.prevMuted : video.muted;
+    let wantVolume = video.volume;
+    let soundGuardUntil = 0; // Vừa đổi video: mọi lần tắt tiếng đều là do trang
+    let soundRetries = 0; // Chặn vòng lặp vô tận nếu trang cứ tắt lại
+    let soundBlocked = false; // Trình duyệt không cho phát có tiếng khi chưa có thao tác nào
+
+    const setSound = (muted, volume = video.volume) => {
+      wantMuted = muted;
+      wantVolume = volume;
+      soundRetries = 0;
+      soundBlocked = false;
+      video.volume = volume;
+      if (adState.inAd) adState.prevMuted = muted; // Áp dụng khi hết quảng cáo
+      else video.muted = muted;
+    };
+    const keepSound = () => {
+      if (soundBlocked || soundRetries >= 20) return;
+      if (adState.inAd || isYouTubeAdPlaying()) return;
+      if (video.muted === wantMuted && (wantMuted || video.volume === wantVolume)) return;
+      if (
+        !wantMuted &&
+        !navigator.userActivation?.hasBeenActive &&
+        !pipWin.navigator.userActivation?.hasBeenActive
+      ) {
+        return;
+      }
+      soundRetries++;
+      video.volume = wantVolume;
+      video.muted = wantMuted;
+    };
+    const guardSound = () => {
+      soundGuardUntil = Date.now() + 3000;
+      soundRetries = 0;
+      keepSound();
+    };
+    stage.addEventListener(
+      "volumechange",
+      () => {
+        if (adState.inAd || isYouTubeAdPlaying()) return;
+        // Ngoài lúc đổi video, nếu người dùng vừa thao tác trên trang thì đó là họ tự chỉnh
+        const switching = Date.now() < soundGuardUntil;
+        if (video.muted && !wantMuted && !switching && Date.now() - lastPageClick < 1000) {
+          // Người dùng bấm tắt tiếng trên trang, hoặc bấm chuyển video và trang tắt tiếng video
+          // cũ: chờ xem video này có còn phát tiếp không
+          const muted = video;
+          setTimeout(() => {
+            if (video !== muted || Date.now() < soundGuardUntil) return;
+            if (video.muted && !video.paused) wantMuted = true;
+            else keepSound();
+          }, 800);
+        } else if (switching || (video.muted && !wantMuted)) {
+          keepSound();
+        } else {
+          wantMuted = video.muted;
+          if (!video.muted) wantVolume = video.volume;
+        }
+      },
+      true
+    );
+    stage.addEventListener("playing", keepSound, true);
+    let lastPageClick = 0;
+    const onPageClick = (e) => {
+      if (e.isTrusted) lastPageClick = Date.now();
+    };
+    document.addEventListener("pointerdown", onPageClick, true);
+
+    muteBtn.addEventListener("click", () => setSound(!video.muted));
+    volEl.addEventListener("input", () => setSound(false, parseFloat(volEl.value)));
     seekEl.addEventListener("input", () => {
       video.currentTime = parseFloat(seekEl.value);
     });
@@ -862,10 +953,8 @@
     });
 
     // Phím tắt ngay trong cửa sổ PiP
-    const changeVolume = (delta) => {
-      video.muted = false;
-      video.volume = Math.min(1, Math.max(0, video.volume + delta));
-    };
+    const changeVolume = (delta) =>
+      setSound(false, Math.min(1, Math.max(0, video.volume + delta)));
     pipWin.addEventListener("keydown", (e) => {
       if (e.altKey || e.ctrlKey || e.metaKey) return;
       if (e.code.startsWith("Arrow")) e.preventDefault(); // Không để thanh trượt/ô chọn xử lý trùng
@@ -886,7 +975,7 @@
       } else if (e.code === "ArrowRight") {
         video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 5);
       } else if (e.key === "m" || e.key === "M") {
-        video.muted = !video.muted;
+        setSound(!video.muted);
       }
     });
 
@@ -903,12 +992,16 @@
     }, true);
     stage.addEventListener("pause", (e) => {
       if (e.target === video && !video.ended && Date.now() < keepPlayingUntil) {
-        video.play().catch(() => {});
+        video.play().catch((err) => {
+          if (err.name !== "NotAllowedError" || video.muted) return;
+          soundBlocked = true; // Không được phát có tiếng -> phát tắt tiếng còn hơn dừng
+          video.muted = true;
+          video.play().catch(() => {});
+        });
       }
     }, true);
 
     const followVideo = (next) => {
-      const { muted, volume } = video;
       navigatingUntil = 0;
       returnVideo();
       video.pause();
@@ -919,11 +1012,7 @@
       video = next;
       stage.prepend(next);
       alignPlaceholder(rect);
-      // Giữ âm lượng đang nghe (trang thường tự phát video mới ở chế độ tắt tiếng)
-      if (!muted && next.muted && navigator.userActivation?.hasBeenActive) {
-        next.muted = false;
-        next.volume = volume;
-      }
+      guardSound();
       applySavedRate(next);
       registerMediaSession(next);
       doc.title = document.title || "PiP Pro";
@@ -988,7 +1077,11 @@
       syncUI();
       syncNavigation();
     });
-    stage.addEventListener("loadedmetadata", resetFrame, true);
+    stage.addEventListener("loadedmetadata", () => {
+      resetFrame();
+      guardSound();
+      if (isYouTube) scheduleAdCheck();
+    }, true);
     stage.addEventListener("resize", syncFrame, true); // Video đổi độ phân giải
     stage.addEventListener("playing", startBarTimer, true);
     stage.addEventListener("pause", stopBarTimer, true);
@@ -1033,6 +1126,7 @@
       stopBarTimer();
       document.removeEventListener("scroll", onScroll, { capture: true });
       document.removeEventListener("visibilitychange", onPageHidden, true);
+      document.removeEventListener("pointerdown", onPageClick, true);
       restoreVideoFromDocPiP();
     });
 
