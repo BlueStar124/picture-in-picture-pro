@@ -8,6 +8,7 @@
     autoSkipAds: true,
     fastForwardAds: true,
     autoCrop: true,
+    autoNext: true,
     playbackRate: 1 // Tốc độ người dùng chọn lần cuối trong cửa sổ PiP
   };
 
@@ -418,7 +419,8 @@
     return direction > 0 ? list.find(after) : list.filter((v) => !after(v)).pop();
   }
 
-  // Trả về { feed, prev, next }, trong đó prev/next là hàm chuyển video hoặc null
+  // Trả về { feed, reels, prev, next }, trong đó prev/next là hàm chuyển video hoặc null.
+  // reels: đang ở trình xem video ngắn, cho phép tự sang video kế khi hết video.
   function getNavigation() {
     for (const site of SITE_NAV) {
       const prev = document.querySelector(site.prev);
@@ -428,6 +430,7 @@
       if (!canPrev && !canNext) continue;
       return {
         feed: site.feed,
+        reels: site.feed,
         prev: canPrev ? () => prev.click() : null,
         next: canNext ? () => next.click() : null
       };
@@ -438,6 +441,7 @@
     // Bảng tin chỉ tải bài gần màn hình: chưa có video kế tiếp thì cuộn xuống để trang tải thêm
     const loadMore = FEED_HOST && !location.pathname.startsWith("/reel") && (() => window.scrollBy({ top: innerHeight * 0.9 }));
     return {
+      reels: FEED_HOST && location.pathname.startsWith("/reel"),
       feed: FEED_HOST || video.videoHeight > video.videoWidth,
       prev: scrollTo(findSibling(-1)) || null,
       next: scrollTo(findSibling(1)) || loadMore || null
@@ -625,6 +629,22 @@
   // TikTok: giữ một khung dọc cố định như điện thoại, lướt video nào cũng không đổi cỡ
   const FIXED_RATIO = /(^|\.)tiktok\.com$/.test(location.hostname) ? 9 / 16 : 0;
 
+  // Icon nét mảnh cho thanh điều khiển (khung 24x24)
+  const SPEAKER = '<path d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z"/>';
+  const TEN = '<text x="12.2" y="15.4" text-anchor="middle">10</text>';
+  const ICONS = {
+    play: '<path d="M7.5 5v14l11-7z"/>',
+    pause: '<path d="M8.5 5.5v13M15.5 5.5v13"/>',
+    prev: '<path d="M18.5 5.5v13L8.5 12zM5.5 5.5v13"/>',
+    next: '<path d="M5.5 5.5v13l10-6.5zM18.5 5.5v13"/>',
+    back10: `<path d="M4.2 12a8 8 0 1 0 2.4-5.7L4.2 8.6M4.2 4.2v4.4h4.4"/>${TEN}`,
+    fwd10: `<path d="M19.8 12a8 8 0 1 1-2.4-5.7l2.4 2.3M19.8 4.2v4.4h-4.4"/>${TEN}`,
+    volume: `${SPEAKER}<path d="M15.5 9.2a4 4 0 0 1 0 5.6M18.2 6.6a7.6 7.6 0 0 1 0 10.8"/>`,
+    muted: `${SPEAKER}<path d="M16 9.7l4.6 4.6M20.6 9.7L16 14.3"/>`,
+    return: '<path d="M9 14.5l-5-5 5-5M4 9.5h10.5a5 5 0 0 1 0 10H11"/>'
+  };
+  const svgIcon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+
   async function openDocumentPiP(video) {
     // Mở đúng tỉ lệ khung hình (kể cả video dọc) để không bị viền đen
     const ratio = FIXED_RATIO ? FIXED_RATIO : video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
@@ -635,7 +655,7 @@
     activePipWindow = pipWin;
 
     // Nhiều trang tự tạm dừng khi thấy video rời khỏi trang -> phát tiếp trong giây đầu
-    let keepPlayingUntil = video.paused ? 0 : Date.now() + 1000;
+    let keepPlayingUntil = video.paused ? 0 : Date.now() + 2500;
     const videoRect = video.getBoundingClientRect();
     rememberVideo(video);
 
@@ -681,18 +701,31 @@
       }
       .time { color: #e2e8f0; font-size: 11px; font-variant-numeric: tabular-nums; min-width: 72px; text-align: right; }
       .btn-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-      .left, .right { display: flex; align-items: center; gap: 6px; }
+      .left, .right { display: flex; align-items: center; gap: 2px; }
       button, select {
-        background: rgba(255,255,255,0.14); color: #fff; border: none;
-        border-radius: 6px; padding: 4px 8px; font-size: 12px; cursor: pointer;
-        transition: background 0.15s;
+        background: transparent; color: #fff; border: none; height: 30px;
+        border-radius: 8px; padding: 0 6px; font: 500 12px/1 inherit; font-family: inherit;
+        cursor: pointer; transition: background 0.15s;
       }
-      button:hover, select:hover { background: rgba(255,255,255,0.28); }
+      .controls button {
+        width: 30px; padding: 0; flex: none;
+        display: inline-flex; align-items: center; justify-content: center;
+      }
+      .controls button[hidden] { display: none; }
+      button:hover, select:hover { background: rgba(255,255,255,0.18); }
+      button:focus-visible, select:focus-visible, input:focus-visible {
+        outline: 2px solid #60a5fa; outline-offset: 1px;
+      }
+      svg {
+        width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6;
+        stroke-linecap: round; stroke-linejoin: round; pointer-events: none;
+      }
+      svg text { fill: currentColor; stroke: none; font-size: 7.5px; font-weight: 600; }
       select option { background: #0f172a; color: #fff; }
       .skip-ad-btn {
         position: absolute; top: 10px; right: 10px;
         background: #ef4444; color: #fff; font-weight: 600;
-        padding: 6px 12px; border-radius: 6px; display: none;
+        padding: 0 12px; border-radius: 8px; display: none;
         box-shadow: 0 2px 10px rgba(0,0,0,0.5);
       }
       .skip-ad-btn.show { display: block; }
@@ -718,7 +751,7 @@
 
     const skipAdBtn = doc.createElement("button");
     skipAdBtn.className = "skip-ad-btn";
-    skipAdBtn.textContent = "⏭ Bỏ qua QC";
+    skipAdBtn.textContent = "Bỏ qua QC";
     stage.appendChild(skipAdBtn);
 
     const captionEl = doc.createElement("div");
@@ -734,12 +767,12 @@
       </div>
       <div class="btn-row">
         <div class="left">
-          <button class="play-btn" title="Phát / Tạm dừng">⏯</button>
-          <button class="back-btn" title="Lùi 10s">-10s</button>
-          <button class="fwd-btn" title="Tới 10s">+10s</button>
-          <button class="prev-btn" title="Video trước (Page Up)" hidden>⏮</button>
-          <button class="next-btn" title="Video tiếp theo (Page Down)" hidden>⏭</button>
-          <button class="mute-btn" title="Tắt / Bật tiếng (M)">🔊</button>
+          <button class="play-btn" title="Phát / Tạm dừng (Space)">${svgIcon("play")}</button>
+          <button class="back-btn" title="Lùi 10s">${svgIcon("back10")}</button>
+          <button class="fwd-btn" title="Tới 10s">${svgIcon("fwd10")}</button>
+          <button class="prev-btn" title="Video trước (Page Up)" hidden>${svgIcon("prev")}</button>
+          <button class="next-btn" title="Video tiếp theo (Page Down)" hidden>${svgIcon("next")}</button>
+          <button class="mute-btn" title="Tắt / Bật tiếng (M)">${svgIcon("volume")}</button>
           <input type="range" class="vol" min="0" max="1" step="0.05" value="${video.volume}" />
         </div>
         <div class="right">
@@ -750,7 +783,7 @@
             <option value="1.5">1.5x</option>
             <option value="2">2x</option>
           </select>
-          <button class="return-btn" title="Quay lại tab gốc">↩</button>
+          <button class="return-btn" title="Quay lại tab gốc">${svgIcon("return")}</button>
         </div>
       </div>
     `;
@@ -759,6 +792,13 @@
 
     const seekEl = controls.querySelector(".seek");
     const timeEl = controls.querySelector(".time");
+    for (const el of controls.querySelectorAll("[title]")) el.setAttribute("aria-label", el.title);
+    const setIcon = (button, name) => {
+      if (button.dataset.icon === name) return;
+      button.dataset.icon = name;
+      button.innerHTML = svgIcon(name);
+    };
+
     const playBtn = controls.querySelector(".play-btn");
     const backBtn = controls.querySelector(".back-btn");
     const fwdBtn = controls.querySelector(".fwd-btn");
@@ -771,8 +811,10 @@
 
     // Tốc độ hiển thị: trong lúc tua quảng cáo (16x) vẫn hiện tốc độ người dùng đã chọn
     const customRateOpt = doc.createElement("option");
+    let wantRate = (adState.inAd ? adState.prevRate : video.playbackRate) || 1; // Tốc độ người dùng muốn, giữ qua các lần tua và đổi video
+    let rateRetries = 0; // Chặn vòng lặp vô tận nếu trang cứ đổi lại
     const syncRate = () => {
-      const rate = adState.inAd ? adState.prevRate : video.playbackRate;
+      const rate = adState.inAd ? adState.prevRate : video.playbackRate || wantRate;
       if (parseFloat(rateSel.value) === rate) return;
       const preset = [...rateSel.options].find((o) => o !== customRateOpt && parseFloat(o.value) === rate);
       if (preset) {
@@ -788,11 +830,11 @@
 
     const syncUI = () => {
       syncRate();
-      playBtn.textContent = video.paused ? "▶" : "⏸";
-      muteBtn.textContent = video.muted || video.volume === 0 ? "🔇" : "🔊";
+      setIcon(playBtn, video.paused ? "play" : "pause");
+      setIcon(muteBtn, video.muted || video.volume === 0 ? "muted" : "volume");
       volEl.value = video.muted ? 0 : video.volume;
       // Thanh tua đang ẩn thì khỏi vẽ lại
-      if (stage.matches(":hover") && Number.isFinite(video.duration) && video.duration > 0) {
+      if (!scrubbing && stage.matches(":hover") && Number.isFinite(video.duration) && video.duration > 0) {
         seekEl.max = video.duration;
         seekEl.value = video.currentTime;
         timeEl.textContent = `${formatTime(video.currentTime)} / ${formatTime(video.duration)}`;
@@ -823,8 +865,8 @@
       },
       true
     );
-    backBtn.addEventListener("click", () => (video.currentTime = Math.max(0, video.currentTime - 10)));
-    fwdBtn.addEventListener("click", () => (video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 10)));
+    backBtn.addEventListener("click", () => skipBy(-10));
+    fwdBtn.addEventListener("click", () => skipBy(10));
     // Chuyển video ngay trong cửa sổ PiP: nút ⏮ ⏭, Page Up/Down, hoặc lăn chuột ở trang dạng lướt
     let navigatingUntil = 0;
     const navigate = (direction) => {
@@ -851,6 +893,30 @@
     };
     prevBtn.addEventListener("click", () => navigate(-1));
     nextBtn.addEventListener("click", () => navigate(1));
+
+    // Hết video ngắn thì tự sang video kế. Các trang này cho video lặp lại: có trang dùng sự kiện
+    // "ended" rồi tự phát lại, có trang dùng thuộc tính loop (chỉ thấy thời gian nhảy về đầu).
+    let lastTime = 0;
+    const onVideoEnd = () => {
+      if (!settings.autoNext || Date.now() < navigatingUntil) return;
+      const nav = getNavigation();
+      if (!nav.reels || !nav.next) return;
+      // Chờ trang xử lý xong lúc hết video (thường là phát lại từ đầu) rồi mới chuyển, nếu không
+      // TikTok ở tab nền sẽ coi video mới là đang tạm dừng
+      const ended = video;
+      setTimeout(() => {
+        if (activePipWindow !== pipWin || video !== ended || Date.now() < navigatingUntil) return;
+        navigate(1);
+      }, 400);
+    };
+    stage.addEventListener("ended", onVideoEnd, true);
+    stage.addEventListener("timeupdate", () => {
+      const margin = 0.4 * Math.max(1, video.playbackRate);
+      const looped =
+        video.duration > 2 * margin && lastTime > video.duration - margin && video.currentTime < margin;
+      lastTime = video.currentTime;
+      if (looped) onVideoEnd();
+    }, true);
 
     let wheelLockedUntil = 0;
     stage.addEventListener(
@@ -929,19 +995,81 @@
     );
     stage.addEventListener("playing", keepSound, true);
     let lastPageClick = 0;
-    const onPageClick = (e) => {
-      if (e.isTrusted) lastPageClick = Date.now();
+    let lastPageInput = 0; // Tính cả phím, ví dụ Shift + > của YouTube
+    const onPageInput = (e) => {
+      if (!e.isTrusted) return;
+      lastPageInput = Date.now();
+      if (e.type === "pointerdown") lastPageClick = lastPageInput;
     };
-    document.addEventListener("pointerdown", onPageClick, true);
+    document.addEventListener("pointerdown", onPageInput, true);
+    document.addEventListener("keydown", onPageInput, true);
 
     muteBtn.addEventListener("click", () => setSound(!video.muted));
     volEl.addEventListener("input", () => setSound(false, parseFloat(volEl.value)));
+    // Tua xong mà trang không tải đoạn mới (video đứng mãi ở trạng thái "đang tua") -> tua lại
+    let seekCheck = null;
+    const seekTo = (time) => {
+      const target = Math.max(0, Math.min(video.duration || Infinity, time));
+      const current = video;
+      lastTime = 0; // Người dùng tự tua về đầu, không phải video lặp lại
+      video.currentTime = target;
+      rateRetries = 0;
+      clearTimeout(seekCheck);
+      const check = (tries) => {
+        seekCheck = setTimeout(() => {
+          if (video !== current || !video.seeking || video.readyState >= 2) return;
+          video.currentTime = target + (tries % 2 ? 0 : 0.1);
+          if (tries > 1) check(tries - 1);
+        }, 1500);
+      };
+      check(4);
+    };
+    const skipBy = (seconds) => seekTo(video.currentTime + seconds);
+
+    // Facebook đặt tốc độ về 0 trong lúc tải đoạn mới, nhưng đôi khi không trả lại khi video
+    // nằm trong cửa sổ PiP: hình đứng dù vẫn báo đang phát. Dữ liệu đã sẵn sàng -> trả lại tốc độ.
+    let zeroRateTimer = null;
+    stage.addEventListener("ratechange", () => {
+      clearInterval(zeroRateTimer);
+      zeroRateTimer = null;
+      if (adState.inAd || isYouTubeAdPlaying()) return;
+      if (video.playbackRate !== 0) {
+        // Trang tự kéo về 1x (Facebook làm vậy sau mỗi lần tua) -> giữ tốc độ người dùng chọn.
+        // Nếu họ vừa thao tác trên trang thì đó là họ tự đổi.
+        const byPage = video.playbackRate === 1 && Date.now() - lastPageInput > 1500;
+        if (byPage && wantRate !== 1 && video.duration !== Infinity && rateRetries < 20) {
+          rateRetries++;
+          video.playbackRate = wantRate;
+        } else {
+          wantRate = video.playbackRate;
+        }
+        return;
+      }
+      zeroRateTimer = setInterval(() => {
+        const ready = video.readyState >= 3 && !video.seeking;
+        if (video.playbackRate === 0 && !ready) return;
+        clearInterval(zeroRateTimer);
+        zeroRateTimer = null;
+        if (video.playbackRate === 0) video.playbackRate = wantRate;
+      }, 400);
+    }, true);
+
+    // Đang kéo thì chỉ hiện trước thời gian, thả tay mới tua: gửi dồn dập nhiều lệnh tua làm
+    // trình phát của Facebook tải nhầm đoạn và đứng hình
+    let scrubbing = false;
     seekEl.addEventListener("input", () => {
-      video.currentTime = parseFloat(seekEl.value);
+      scrubbing = true;
+      timeEl.textContent = `${formatTime(parseFloat(seekEl.value))} / ${formatTime(video.duration)}`;
+    });
+    seekEl.addEventListener("change", () => {
+      scrubbing = false;
+      seekTo(parseFloat(seekEl.value));
     });
     rateSel.addEventListener("change", () => {
       const rate = parseFloat(rateSel.value);
       // Đang tua quảng cáo -> lưu lại để áp dụng khi hết quảng cáo
+      wantRate = rate;
+      rateRetries = 0;
       if (adState.inAd) adState.prevRate = rate;
       else video.playbackRate = rate;
       saveRate(rate);
@@ -971,9 +1099,9 @@
         e.preventDefault();
         togglePlay();
       } else if (e.code === "ArrowLeft") {
-        video.currentTime = Math.max(0, video.currentTime - 5);
+        skipBy(-5);
       } else if (e.code === "ArrowRight") {
-        video.currentTime = Math.min(video.duration || Infinity, video.currentTime + 5);
+        skipBy(5);
       } else if (e.key === "m" || e.key === "M") {
         setSound(!video.muted);
       }
@@ -981,6 +1109,7 @@
 
     // Sự kiện media không nổi bọt nhưng bắt được ở pha capture, nên gắn một lần cho mọi video
     let ratePending = false;
+    let forcedResumes = 0;
     stage.addEventListener("loadedmetadata", () => {
       ratePending = true; // Tải video mới làm tốc độ về 1x
       applySavedRate(video);
@@ -992,6 +1121,18 @@
     }, true);
     stage.addEventListener("pause", (e) => {
       if (e.target === video && !video.ended && Date.now() < keepPlayingUntil) {
+        // Trang ở tab nền cứ dừng lại nhiều lần: TikTok nghĩ video đang tạm dừng -> bấm nút Phát
+        // của chính trang để hai bên khớp nhau
+        if (document.visibilityState === "hidden" && ++forcedResumes % 3 === 0 && forcedResumes <= 30) {
+          keepPlayingUntil = Date.now() + 2500;
+          const button = [...document.querySelectorAll('[data-e2e="anchoring-playback-control-play"]')]
+            .find(isMostlyVisible);
+          if (button) {
+            button.click();
+            ensurePlaying();
+            return;
+          }
+        }
         video.play().catch((err) => {
           if (err.name !== "NotAllowedError" || video.muted) return;
           soundBlocked = true; // Không được phát có tiếng -> phát tắt tiếng còn hơn dừng
@@ -1000,6 +1141,17 @@
         });
       }
     }, true);
+
+    // Có trang dừng video mà không phát sự kiện "pause" trong cửa sổ PiP -> kiểm tra thêm
+    const ensurePlaying = () => {
+      for (const delay of [300, 900, 1800]) {
+        setTimeout(() => {
+          if (activePipWindow !== pipWin || Date.now() >= keepPlayingUntil) return;
+          if (video.paused && !video.ended) video.play().catch(() => {});
+        }, delay);
+      }
+    };
+    ensurePlaying();
 
     const followVideo = (next) => {
       navigatingUntil = 0;
@@ -1010,9 +1162,12 @@
       rememberVideo(next);
       keepPlayingUntil = Date.now() + 2500;
       video = next;
+      lastTime = 0;
+      forcedResumes = 0;
       stage.prepend(next);
       alignPlaceholder(rect);
       guardSound();
+      ensurePlaying();
       applySavedRate(next);
       registerMediaSession(next);
       doc.title = document.title || "PiP Pro";
@@ -1080,6 +1235,13 @@
     stage.addEventListener("loadedmetadata", () => {
       resetFrame();
       guardSound();
+      rateRetries = 0;
+      forcedResumes = 0;
+      // TikTok ở tab nền thay nội dung vào chính thẻ video cũ nhưng không phát
+      if (Date.now() < navigatingUntil) {
+        keepPlayingUntil = Date.now() + 2500;
+        ensurePlaying();
+      }
       if (isYouTube) scheduleAdCheck();
     }, true);
     stage.addEventListener("resize", syncFrame, true); // Video đổi độ phân giải
@@ -1124,9 +1286,11 @@
 
     pipWin.addEventListener("pagehide", () => {
       stopBarTimer();
+      clearInterval(zeroRateTimer);
       document.removeEventListener("scroll", onScroll, { capture: true });
       document.removeEventListener("visibilitychange", onPageHidden, true);
-      document.removeEventListener("pointerdown", onPageClick, true);
+      document.removeEventListener("pointerdown", onPageInput, true);
+      document.removeEventListener("keydown", onPageInput, true);
       restoreVideoFromDocPiP();
     });
 
