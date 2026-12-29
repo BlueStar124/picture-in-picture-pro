@@ -89,6 +89,14 @@ module.exports = ({ check, sleep }) => {
       await sleep(800);
       check(await t.pip(`!v.paused && v.currentTime > ${time}`), "Video bị dừng");
     } },
+    { name: "Trang đổi cỡ video trong lúc PiP: trả về đúng cỡ mới", run: async (t) => {
+      await t.open(YT);
+      await t.openPip();
+      await t.run(`(video.style.width = "320px", video.style.height = "180px", 0)`);
+      await t.altP();
+      await t.until("video về trang", () => t.run("video.ownerDocument === document"));
+      check(await t.run("video.offsetWidth === 320 && video.offsetHeight === 180"), "Video về với cỡ cũ");
+    } },
     { name: "Nhớ tốc độ qua video khác và khi trang kéo về 1x", run: async (t) => {
       await t.open(YT);
       await t.openPip();

@@ -14,7 +14,7 @@
 
   let settings = { ...DEFAULT_SETTINGS };
   let activePipWindow = null;
-  let restoredVideoInfo = null; // { video, parent, nextSibling, originalStyle, placeholder, width, area }
+  let restoredVideoInfo = null; // { video, parent, nextSibling, placeholder, width, area }
   let autoOpened = false; // PiP được mở tự động do chuyển tab
 
   // Load & sync settings
@@ -317,7 +317,6 @@
       video,
       parent: video.parentNode,
       nextSibling: video.nextSibling,
-      originalStyle: video.getAttribute("style"),
       placeholder,
       width: video.offsetWidth,
       area: video.offsetWidth * video.offsetHeight
@@ -339,9 +338,9 @@
 
   // Trả video về vị trí gốc trên trang
   function returnVideo() {
-    const { video, parent, nextSibling, originalStyle, placeholder } = restoredVideoInfo;
-    if (originalStyle === null) video.removeAttribute("style");
-    else video.setAttribute("style", originalStyle);
+    // Không khôi phục style cũ: cửa sổ PiP chỉ dùng CSS riêng, còn style trên thẻ là do trang đặt và
+    // có thể vừa được cập nhật (YouTube chuyển sang trình phát thu nhỏ thì đổi kích thước video)
+    const { video, parent, nextSibling, placeholder } = restoredVideoInfo;
     // TikTok ẩn thẻ video và vẽ hình qua canvas, nhưng lớp vẽ đó ngừng chạy sau khi video rời trang
     // (chỉ còn nền đen) -> hiện thẳng video lên trên. Trang muốn vẽ lại thì tự đặt opacity như cũ.
     if (video.style.opacity === "0") {
@@ -358,6 +357,7 @@
       }
     }
     restoredVideoInfo = null;
+    window.dispatchEvent(new Event("resize")); // Để trình phát tính lại kích thước video
   }
 
   function restoreVideoFromDocPiP() {
